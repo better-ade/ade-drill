@@ -6,7 +6,7 @@ the drill checks **everything together, at main, every night, against the real t
 | Part | What runs |
 |---|---|
 | **Suites** | the verification command at `main` of each repo in `drills/matrix.json` (ade-method, ade-agent-registry, ade-cli, ade-secrets, ade-brain, ade-skills), on the runners it names (macOS and Ubuntu) |
-| **Drills** | cross-repo checks with real network and no fakes: `pins` (every version one repo pins in another still exists), `project` (install `ade` from main, `ade init` and `ade agent add` against the real ade-method and registry) |
+| **Drills** | cross-repo checks with real network and no fakes: `pins` (every version one repo pins in another still exists), `project` (install `ade` from main, `ade init` and `ade agent add` against the real ade-method and registry), `raw-ubuntu` (ade-cli's README flow in a fresh Ubuntu 24.04 server or desktop container, a stand-in for every account; needs Docker), `ui-tour` (records the `ade ui` tour video; run by hand only) |
 | **Golden path** | `golden`: the owner's one path end to end (install, the guide, hub saved to GitHub, Telegram locked and in auto mode, `ade project add`, "fix X" on Telegram, a focus agent's fix, the reviewer's tests, "Done" and a picture on the phone) with the real `ade` and hub template and a **stand-in for every account** (Claude, GitHub, Telegram); it records every screen and writes the first-run report |
 | **Report** | a failing night opens or updates one issue labelled `nightly`; the next green night closes it |
 
