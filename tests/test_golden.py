@@ -44,8 +44,14 @@ class Screens(unittest.TestCase):
 
     def test_clean_drops_spinner_frames(self):
         # story D9: ade 0.2.22 shows a spinner while a step runs, and how many frames a run catches differs every run
+        # a spinner starts on a line of its own, and a step done before its first frame shows none (CI run 48295530184)
         spun = "Name for your hub: drill-hub\n\n⠋ gh repo  0s\n⠙ gh repo  0s\n⠹ bin/init  12s\nhub drill-hub created\n"
-        self.assertEqual(screens.clean(spun, []), screens.clean("Name for your hub: drill-hub\n\nhub drill-hub created\n", []))
+        none = "Name for your hub: drill-hub\nhub drill-hub created\n"
+        self.assertEqual(screens.clean(spun, []), none)
+        self.assertEqual(screens.clean(none, []), none)
+        # a blank line of the screen's own stays: before a spinner's line, and anywhere else
+        own = "Owner: Drill Owner\n\n\n⠋ bin/sync  0s\nsynced\n\nnext\n"
+        self.assertEqual(screens.clean(own, []), "Owner: Drill Owner\n\nsynced\n\nnext\n")
 
     def test_clean_keeps_a_pickers_last_frame(self):
         # story D9: a picker draws itself again on each key (8 frames for "account"); only the last is the screen

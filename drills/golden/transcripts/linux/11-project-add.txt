@@ -1,5 +1,4 @@
 project calc: ~/Project/calc
-
 made projects/calc/CLAUDE.md
 made projects/calc/ACCESS.md
 made projects/calc/STATE.md

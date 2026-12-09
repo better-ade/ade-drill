@@ -29,7 +29,12 @@ def clean(text, subs):
     text = re.sub(r"\bade (\d+\.\d+\.\d+)\b", "ade <version>", text)
     text = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", text)
     text = re.sub(r"(/telegram:access pair )[0-9a-f]{6}\b", r"\1<code>", text)
-    lines = [l.rstrip() for l in text.split("\n") if not SPIN.match(l.rstrip())]
+    lines, spun = [], False
+    for l in (l.rstrip() for l in text.split("\n")):
+        if SPIN.match(l):   # a spinner starts on a line of its own: that blank line goes with its frames
+            if not spun and lines and lines[-1] == "": lines.pop()
+            spun = True; continue
+        spun = False; lines.append(l)
     return "\n".join(last_frames(lines)).strip("\n") + "\n"
 
 
