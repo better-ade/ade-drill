@@ -1,2 +1,10 @@
 installed ade <version> to /home/you/.local/bin/ade
-tools: everything ade uses is installed
+missing tools ade needs: node
+node 24.22.3: ade downloads node-v24.22.3-linux-x64.tar.gz (about 55 MB) from nodejs.org,
+checks its pinned sha256 and puts it in ~/.local/node. apt is not used, and no script is run.
+Install node now? [y/N] yes
+downloading node 24.22.3 from nodejs.org
+ade adds one line to ~/.bashrc, so a new terminal finds this node first:
+  export PATH="$HOME/.local/node/bin:$PATH"   # added by ade: node
+installed: node 24.22.3 in ~/.local/node
+Open a new terminal, and restart ade ui if it is running, so they find this node.

@@ -1,7 +1,8 @@
 Step 7 of 7: Telegram (optional)
 Optional: a Telegram bot of your own lets you reach your main agent. A yes asks
 for the bot's token (hidden), then goes one step at a time; no skips it.
-Do you want to reach your main agent from Telegram? [y/N] y
+One hub, one bot: each hub gets its own Telegram bot.
+Do you want to reach your main agent from Telegram? [y/N] yes
 In Telegram, open @BotFather and send /newbot, then give your bot a name.
 BotFather replies with the bot's token. Paste it here; it is not shown, and it
 goes only to the hub's key store.
@@ -37,4 +38,4 @@ The chat now runs in auto mode: your main agent acts on your Telegram
 messages without asking at the terminal. Claude Code's auto mode still refuses
 risky actions. To turn it off: HUB_CHAT_MODE=manual in hub.conf.
 Telegram is working: your bot passed its test, and its session is running.
-checked: Telegram is on
+  ✓ checked: Telegram is on

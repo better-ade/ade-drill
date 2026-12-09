@@ -1,4 +1,5 @@
 project calc: ~/Project/calc
+
 made projects/calc/CLAUDE.md
 made projects/calc/ACCESS.md
 made projects/calc/STATE.md
@@ -8,9 +9,9 @@ made projects/calc/.mcp.json
 made .claude/agents/calc.md
 warning: age is not installed (bin/keys share and receive need it): sudo apt-get install age
   ACCESS.md: (no remote), ~/Project/calc, branch main
-  copy the ADE method into it (ade init; nothing is overwritten)? [y/N] n
+  copy the ADE method into it (ade init; nothing is overwritten)? [y/N] no
 memory: README.md and docs/ indexed (bin/brain index)
 projects:
   projects/calc        added    ~/Project/calc
-start focus agents on them now? [y/N] n
+start focus agents on them now? [y/N] no
 start it later: ade work projects/calc

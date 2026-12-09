@@ -11,5 +11,5 @@ The viewer extras (ade files and ade view work without them): yazi bat glow popp
 yazi: not in apt; get it from https://github.com/sxyazi/yazi/releases (ade works without it)
 glow: not in apt; get it from https://github.com/charmbracelet/glow/releases (ade works without it)
 code: Visual Studio Code is not in apt; get it from https://code.visualstudio.com/download (ade adds no repository; ade works without it)
-Install bat poppler-utils chafa now? This runs: sudo apt-get update && sudo apt-get install -y bat poppler-utils chafa [y/N] n
+Install bat poppler-utils chafa now? This runs: sudo apt-get update && sudo apt-get install -y bat poppler-utils chafa [y/N] no
 nothing installed (later: ade setup --tools)
