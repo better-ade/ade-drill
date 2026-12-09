@@ -29,7 +29,28 @@ def clean(text, subs):
     text = re.sub(r"\bade (\d+\.\d+\.\d+)\b", "ade <version>", text)
     text = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", text)
     text = re.sub(r"(/telegram:access pair )[0-9a-f]{6}\b", r"\1<code>", text)
-    return "\n".join(l.rstrip() for l in text.split("\n")).strip("\n") + "\n"
+    lines = [l.rstrip() for l in text.split("\n") if not SPIN.match(l.rstrip())]
+    return "\n".join(last_frames(lines)).strip("\n") + "\n"
+
+
+SPIN = re.compile(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] .* \d+s$")   # a spinner's frame: how many a run catches differs every run
+MENU = re.compile(r"^(› |  )\d+\) ")                # a picker's item
+HINT = re.compile(r"^  ↑/↓ ")                      # the line under a picker's items
+
+
+def last_frames(lines):
+    """a picker draws itself again on each key: frames (items, hint, question) drawn one after another for the same
+    question are one picker, and only the last is kept; a numbered list with no hint under it is text"""
+    out, start, last = [], None, None   # last: (where, end, question) of the frame just drawn
+    for l in lines:
+        if MENU.match(l) and not (out and MENU.match(out[-1])): start = len(out)
+        elif start is not None and out and HINT.match(out[-1]):
+            q = l.split(":")[0]
+            if last and last[1] == start and last[2] == q:
+                del out[last[0]:start]; start = last[0]
+            out.append(l); last = (start, len(out), q); start = None; continue
+        out.append(l)
+    return out
 
 
 def slug(title):

@@ -17,6 +17,14 @@ def golden_run():
     run = importlib.util.module_from_spec(spec); spec.loader.exec_module(run); return run
 
 
+PICK = ["› 1) account  your Claude account", "  2) key      an API key", "  ↑/↓ to move, Enter to pick; or type a number or a name"]
+
+
+def picker(question, typed):
+    """a picker as ade 0.2.22 draws it: the items, the hint and the question, again after each key typed"""
+    return [l for i in range(len(typed) + 1) for l in PICK + [("%s: %s" % (question, typed[:i])).rstrip()]]
+
+
 def ended(t, timeout=15):
     """the program's exit code, without Term.wait's race (seen with story D8, not what these tests are about): on macOS
     the terminal closes when a session leader ends, a moment before its exit status is there, and Term.wait looks once"""
@@ -33,6 +41,28 @@ class Screens(unittest.TestCase):
         raw = b"\x1b[1mok\x1b[0m  ade 0.2.7\r\nsynced: db20b70 sync 2026-11-23 14:06\r\nanthropic: ready (3s)\r\n/tmp/w/home/hubs/x pid 4711 \r\n"
         t = screens.clean(screens.plain(raw), [("/tmp/w/home", "/Users/you")])
         self.assertEqual(t, "ok  ade <version>\nsynced: <commit> sync <date> <time>\nanthropic: ready (Ns)\n/Users/you/hubs/x pid <pid>\n")
+
+    def test_clean_drops_spinner_frames(self):
+        # story D9: ade 0.2.22 shows a spinner while a step runs, and how many frames a run catches differs every run
+        spun = "Name for your hub: drill-hub\n\n⠋ gh repo  0s\n⠙ gh repo  0s\n⠹ bin/init  12s\nhub drill-hub created\n"
+        self.assertEqual(screens.clean(spun, []), screens.clean("Name for your hub: drill-hub\n\nhub drill-hub created\n", []))
+
+    def test_clean_keeps_a_pickers_last_frame(self):
+        # story D9: a picker draws itself again on each key (8 frames for "account"); only the last is the screen
+        text = "\n".join(["Step 2 of 7: Sign in to Claude"] + picker("How do you use Claude? [account]", "account") + ["checked"]) + "\n"
+        self.assertEqual(screens.clean(text, []), "\n".join(["Step 2 of 7: Sign in to Claude"] + PICK + ["How do you use Claude? [account]: account", "checked"]) + "\n")
+        # a first frame caught half drawn is the same question: it goes too
+        half = [PICK[0], PICK[-1], "Kind of teammate (1-2):"] + picker("Kind of teammate (1-2)", "1")
+        self.assertEqual(screens.clean("\n".join(half) + "\n", []), "\n".join(PICK + ["Kind of teammate (1-2): 1"]) + "\n")
+        # two questions one after the other (the same items, even) are two pickers: both stay
+        two = picker("How do you use Claude? [account]", "ac") + picker("Kind of teammate (1-2)", "1")
+        self.assertEqual(screens.clean("\n".join(two) + "\n", []),
+                         "\n".join(PICK + ["How do you use Claude? [account]: ac"] + PICK + ["Kind of teammate (1-2): 1"]) + "\n")
+
+    def test_clean_keeps_a_plain_numbered_list(self):
+        # story D9: a list with no picker's hint line under it is text, even when it is shown twice
+        text = "Pick one:\n  1) account\n  2) key\nPick one: 1\n  1) account\n  2) key\nPick one: 2\nok\n"
+        self.assertEqual(screens.clean(text, []), text)
 
     def test_split_guide_names_each_step_and_the_end(self):
         text = "header\n  [ ] 1. Claude Code\nStep 1 of 6: Claude Code\na\nStep 6 of 6: Telegram (optional)\nb\n\nAll set: your hub\nnext: type ade\n"
@@ -245,6 +275,26 @@ class Answer(unittest.TestCase):
         self.assertEqual(self.read_got(), want)
         self.assertEqual(acted, ["@second-terminal", "@message-the-bot", "@lock"])
 
+    def test_guide_txt_github_question(self):
+        # story D9: ade main asks before it runs gh's sign-in; 0.2.22 does not (test_guide_txt_node_and_chromium runs that)
+        rows = [r.rstrip("\n").split("\t") for r in open(os.path.join(G, "answers", "guide.txt")) if r.strip() and not r.startswith("#")]
+        self.assertEqual({r[0][1:]: r[1:] for r in rows if r[0].startswith("?")}.get("Sign in to GitHub now?"), ["y"])
+        asks, answers = [], []
+        for r in (r for r in rows if not r[0].startswith("?")):
+            if r[0] == "Press Enter to open github.com": asks.append(["key", "Sign in to GitHub now? [Y/n]"]); answers.append("y")
+            asks.append(["key" if r[-1] in ("y", "n") else "line", r[0]]); answers.append(r[-1])
+        self.assertIn(["key", "Sign in to GitHub now? [Y/n]"], asks)
+        run, d = self.drill(asks)
+        class Second:
+            def wait(self, timeout): return 0
+        def act(do):
+            if do == "@second-terminal": d.second = Second()
+        d.act = act
+        os.makedirs(os.path.join(d.home, "hubs", run.HUB)); open(os.path.join(d.home, "hubs", run.HUB, "hub.conf"), "w").close()
+        d.guide()
+        typed = {"@enter": "", "@hub": run.HUB, "@token": run.TOKEN}
+        self.assertEqual(self.read_got(), [a if a in ("y", "n") else typed.get(a, a) + "\n" for a in answers] + [""])
+
 
 class Matrix(unittest.TestCase):
     def test_matrix_brain_macos_age(self):
@@ -253,6 +303,13 @@ class Matrix(unittest.TestCase):
         rows = [s for s in m["suites"] if s["repo"] == "ade-brain" and s["os"] == "macos-latest"]
         self.assertEqual(len(rows), 1)
         self.assertRegex(rows[0].get("setup", ""), r"\bbrew install age\b")
+
+    def test_matrix_brain_macos_gitleaks(self):
+        # story D9: ade-brain's secret-scan tests (test_learn, test_precommit) need gitleaks, and the macOS runner has none
+        m = json.load(open(os.path.join(ROOT, "drills", "matrix.json")))
+        rows = [s for s in m["suites"] if s["repo"] == "ade-brain" and s["os"] == "macos-latest"]
+        self.assertEqual(len(rows), 1)
+        self.assertRegex(rows[0].get("setup", ""), r"command -v gitleaks >/dev/null \|\| brew install gitleaks\b")
 
 
 if __name__ == "__main__":
