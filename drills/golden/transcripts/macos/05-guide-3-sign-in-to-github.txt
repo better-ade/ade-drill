@@ -7,4 +7,4 @@ ade never asks for a password or a token, and never sees one.
 ! First copy your one-time code: DR1L-G0LD
 Press Enter to open github.com in your browser...
 Logged in as drill-owner (stand-in: no account, no browser)
-checked: signed in to GitHub as drill-owner
+  ✓ checked: signed in to GitHub as drill-owner

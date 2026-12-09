@@ -5,7 +5,7 @@ Name for your hub (lower-case letters, digits and -, e.g. acme-sre): drill-hub
 https://github.com/drill-owner/drill-hub
 hub drill-hub created in ~/hubs/drill-hub
 The kind of teammate this hub's main agent acts as (pick the closest):
-  1) data-engineer              Data Engineer
+› 1) data-engineer              Data Engineer
   2) devops-sre                 DevOps / Site Reliability Engineer
   3) engineering-manager        Engineering Manager
   4) fractional-cto             Fractional CTO
@@ -18,7 +18,9 @@ The kind of teammate this hub's main agent acts as (pick the closest):
   11) staff-software-engineer    Staff Software Engineer
   12) tech-lead                  Tech Lead
   13) technical-product-manager  Technical Product Manager
+  ↑/↓ or j/k to move, Enter to pick; or type a number or a name
 Kind of teammate (1-13): 1
+Kind of teammate (1-13): data-engineer
 Who this hub works for (a client or your team; shown in the hub): Drill
 Owner (your name, as it should appear in the hub): Drill Owner
 warning: age is not installed (bin/keys share and receive need it): sudo apt-get install age
@@ -32,22 +34,26 @@ hub.conf is not in the saved version (bin/sync leaves it out on purpose); to kee
 default hub: ~/hubs/drill-hub
 Your everything agent (the orchestrator) is the one agent you talk to; it hands
 work to the others. Pick the AI service it uses (one; later: ade setup --top):
-  1) claude-account  Claude account in Claude Code (Pro, Max, Team, Enterprise)
+› 1) claude-account  Claude account in Claude Code (Pro, Max, Team, Enterprise)
   2) anthropic-key   Anthropic API key in Claude Code
   3) deepseek        DeepSeek
   4) glm             GLM (needs the live check)
   5) muse            Muse (needs the live check)
+  ↑/↓ or j/k to move, Enter to pick; or type a number or a name
+Pick one (1-5): claude-account
 Pick one (1-5): claude-account
 anthropic: ready (Ns)
 everything agent: anthropic
 Your focus agents each do one piece of work. Pick the AI services they may use;
 each one is signed in and tried once, so you know it works:
-  1) anthropic  Claude Code
-  2) gemini     Gemini (Gemini CLI)
-  3) deepseek   DeepSeek
-  4) glm        GLM (needs the live check)
-  5) muse       Muse (needs the live check)
+› 1) [ ] anthropic  Claude Code
+  2) [ ] gemini     Gemini (Gemini CLI)
+  3) [ ] deepseek   DeepSeek
+  4) [ ] glm        GLM (needs the live check)
+  5) [ ] muse       Muse (needs the live check)
+  ↑/↓ or j/k to move, Space to mark, Enter to take the marked; or type numbers
+Pick any (numbers or names, spaces between; Enter for none): anthropic
 Pick any (numbers or names, spaces between; Enter for none): anthropic
 anthropic: ready (tested above)
 AI services your agents use: anthropic (change it later; ade roles shows it)
-checked: your hub is drill-hub (~/hubs/drill-hub)
+  ✓ checked: your hub is drill-hub (~/hubs/drill-hub)

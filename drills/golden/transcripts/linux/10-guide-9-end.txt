@@ -1,2 +1,7 @@
 All set: your hub drill-hub is ready (~/hubs/drill-hub).
 next: type ade to open your workspace (your main agent, and a tab per agent)
+
+  Summary
+  ✓ changed    Claude Code, Sign in to Claude, Sign in to GitHub, Your hub (~/hubs/drill-hub, your default hub), Telegram (optional)
+  · skipped    Your tools (optional)
+  → needs you  nothing

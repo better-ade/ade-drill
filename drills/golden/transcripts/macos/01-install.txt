@@ -1,2 +1,3 @@
 installed ade <version> to /Users/you/.local/bin/ade
-tools: everything ade uses is installed
+missing tools ade needs: node
+Homebrew is not installed (https://brew.sh), so ade cannot install: node

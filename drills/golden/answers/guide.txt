@@ -11,6 +11,7 @@
 ?Which tools do you use for this work? Pick any (numbers or names, spaces between; Enter skips)	@enter
 ?Install it now?	y
 How do you use Claude?	account
+?Sign in to GitHub now?	y
 Press Enter to open github.com	@enter
 Name for your hub	@hub
 Kind of teammate	1
