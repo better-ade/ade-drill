@@ -91,6 +91,16 @@ class Term:
     def send(self, text):
         os.write(self.fd, text.encode() + b"\n")
 
+    def answer(self, text):
+        """a yes/no: the key alone, then Enter only if no new line shows within 1.5 s. ade's key prompt (U11,
+        ask_yn_key) prints "yes" or "no" and a new line at once; a line prompt echoes the key and waits for Enter.
+        Never key and Enter together: the Enter would answer the next prompt."""
+        if text not in ("y", "n"): return self.send(text)
+        os.write(self.fd, text.encode()); mark = len(self.raw); end = time.time() + 1.5
+        while time.time() < end and b"\n" not in self.raw[mark:]:
+            if not self.read(0.3): return                       # the program ended
+        if b"\n" not in self.raw[mark:]: os.write(self.fd, b"\n")   # still on the prompt's line: a line prompt
+
     def tail(self):
         return " | ".join(re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", self.buf).decode("utf-8", "replace").split("\n")[-4:]).replace("\r", "")
 
@@ -252,6 +262,11 @@ class Drill:
             # typed as the README says, on the person's terminal
             url = ORG.replace("https://github.com", "https://raw.githubusercontent.com") + "/ade-cli/main/install.sh"
             t = self.term(["bash", "-c", "curl -fsSL %s | bash" % url], self.home, "install")
+            # node from nodejs.org, as a person says yes (A53). Asked on Linux only (macOS gets node from Homebrew), so
+            # answered when it comes, never waited for
+            end = time.time() + 120
+            while b"Install node now?" not in t.buf and time.time() < end and t.read(0.5): pass
+            if b"Install node now?" in t.buf: t.answer("y")
             rc = t.wait(180); need(rc == 0, "the installer ended with exit %d: %s" % (rc, t.tail()))
             how = "the release, as curl ... | bash installs it"
         v = self.run(["ade", "version"]).strip()
@@ -270,10 +285,10 @@ class Drill:
             while True:
                 got = t.expect(want, also=tuple(maybe))
                 if got == want: break
-                for do in maybe.pop(got): t.send({"@enter": ""}.get(do, do))
+                for do in maybe.pop(got): t.answer({"@enter": ""}.get(do, do))
             for do in does:
                 if do in ("@second-terminal", "@message-the-bot", "@lock"): self.act(do)
-                else: t.send({"@token": TOKEN, "@hub": HUB, "@enter": ""}.get(do, do))
+                else: t.answer({"@token": TOKEN, "@hub": HUB, "@enter": ""}.get(do, do))
         rc = t.wait(120)
         need(rc == 0, "ade setup ended with exit %d: %s" % (rc, t.tail()))
         self.second.wait(30)   # ade closed the second terminal's session for the bot's test

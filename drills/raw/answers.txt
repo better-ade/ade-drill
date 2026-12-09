@@ -5,6 +5,7 @@
 # shown next to that word, and @second-terminal, @message-the-bot, @lock are what the guide sends the person away to do.
 # The first rule that matches wins.
 ^Install (\S+ )*(bat|poppler-utils|chafa)( \S+)* now\?	n
+^Install Chromium for the agents' browser	n
 Claude Code is not installed\. Install it now\?	y
 ^Install .* now\? .*\[[yY]/[nN]\]$	y
 Set up now\?	y
