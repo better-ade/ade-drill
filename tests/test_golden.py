@@ -1,12 +1,31 @@
 """Tests of the golden-path drill's own parts (story D3). No network, no account: the drill itself is the end-to-end run."""
-import json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
+import importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 G = os.path.join(ROOT, "drills", "golden")
+FAKES = os.path.join(ROOT, "tests", "fakes")
 sys.path.insert(0, G)
 import screens  # noqa: E402
 
 TOKEN = "123456789:test-stand-in-token"
+CHROMIUM = "Install Chromium for the agents' browser (about 150 MB)? This runs: npx -y @playwright/mcp@0.0.84 install-browser --with-deps chromium [y/N]"
+
+
+def golden_run():
+    """drills/golden/run.py, loaded by its path (as the raw drill loads it)"""
+    spec = importlib.util.spec_from_file_location("golden_run", os.path.join(G, "run.py"))
+    run = importlib.util.module_from_spec(spec); spec.loader.exec_module(run); return run
+
+
+def ended(t, timeout=15):
+    """the program's exit code, without Term.wait's race (seen with story D8, not what these tests are about): on macOS
+    the terminal closes when a session leader ends, a moment before its exit status is there, and Term.wait looks once"""
+    end = time.time() + timeout
+    while time.time() < end:
+        if not t.read(0.2): time.sleep(0.05)
+        p, st = os.waitpid(t.pid, os.WNOHANG)
+        if p: return os.waitstatus_to_exitcode(st)
+    raise AssertionError("the program did not end within %d s" % timeout)
 
 
 class Screens(unittest.TestCase):
@@ -133,6 +152,107 @@ class Golden(unittest.TestCase):
         refs = set(re.findall(r'"((?:G\d+|A\d+)) \(', src))
         self.assertTrue(refs)
         for r in refs: self.assertIn(r, story, "%s is pending in the drill and not in the story" % r)
+
+
+class Answer(unittest.TestCase):
+    """story D8: a yes/no is one key, and Enter only where a line prompt still waits for it (tests/fakes/ask.py asks)"""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.got = os.path.join(self.d, "got.json"); self.terms = []; self.drills = []
+
+    def tearDown(self):
+        for t in self.terms + [t for d in self.drills for t in d.terms]: t.close()
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def read_got(self):
+        with open(self.got) as f: return json.load(f)
+
+    def asker(self, asks):
+        """the fake on a terminal of its own, as the drill's Term runs a program"""
+        ask = os.path.join(self.d, "ask.json")
+        with open(ask, "w") as f: json.dump(asks, f)
+        env = {"PATH": os.environ["PATH"], "HOME": self.d, "TERM": "xterm-256color", "LANG": "C.UTF-8", "FAKE_ASK": ask, "FAKE_GOT": self.got}
+        t = golden_run().Term([sys.executable, os.path.join(FAKES, "ask.py")], self.d, env); self.terms.append(t); return t
+
+    def drill(self, asks, installer=None):
+        """a Drill with stand-ins only: `curl` prints the installer when one is given, else `ade setup` is the fake"""
+        run = golden_run(); run.ADE_REF = ""; run.Term.wait = ended   # this load of run.py only
+        d = run.Drill.__new__(run.Drill); self.drills.append(d)
+        d.work = tempfile.mkdtemp(dir=self.d); d.home = os.path.join(d.work, "home"); b = os.path.join(d.work, "bin")
+        os.makedirs(d.home); os.makedirs(b); d.terms = []; d.shown = []
+        ask = os.path.join(d.work, "ask.json"); inst = os.path.join(d.work, "install.sh")
+        with open(ask, "w") as f: json.dump(asks, f)
+        with open(inst, "w") as f: f.write(installer or "")
+        name, body = ("curl", 'cat "$FAKE_INSTALLER"') if installer is not None else ("ade", 'exec "$FAKE_PY" "$FAKE_ASKER"')
+        with open(os.path.join(b, name), "w") as f: f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(b, name), 0o755)
+        d.env = {"HOME": d.home, "PATH": ":".join((b, os.path.join(d.home, ".local", "bin"), "/usr/bin", "/bin")), "TERM": "xterm-256color",
+                 "LANG": "C.UTF-8", "FAKE_PY": sys.executable, "FAKE_ASKER": os.path.join(FAKES, "ask.py"), "FAKE_ASK": ask,
+                 "FAKE_GOT": self.got, "FAKE_INSTALLER": inst}
+        return run, d
+
+    def test_answer_sends_one_key(self):
+        t = self.asker([["key", "Install it now? [y/N]"]])
+        t.expect("[y/N]", 10); t0 = time.time(); t.answer("y")
+        self.assertLess(time.time() - t0, 1.5)            # the program's "yes" and new line came at once: no Enter
+        self.assertEqual(ended(t), 0)
+        self.assertEqual(self.read_got(), ["y", ""])   # the key, and nothing left in the terminal
+
+    def test_answer_falls_back_to_enter(self):
+        t = self.asker([["line", "Install it now? [y/N]"]])
+        t.expect("[y/N]", 10); t0 = time.time(); t.answer("y")
+        self.assertGreaterEqual(time.time() - t0, 1.5)    # a line prompt only echoes the key: Enter after the wait
+        self.assertEqual(ended(t), 0)
+        self.assertEqual(self.read_got(), ["y\n", ""])
+
+    def test_no_leftover_enter(self):
+        # the 2026-12-08 run: Chromium (no rule: Enter), the viewer extras (n), then Claude Code (y), each on one key
+        asks = [["key", CHROMIUM], ["key", "Install bat now? [y/N]"], ["key", "Claude Code is not installed. Install it now? [y/N]"]]
+        t = self.asker(asks)
+        for (_, q), a in zip(asks, ("", "n", "y")): t.expect(q, 10); t.answer(a)
+        self.assertEqual(ended(t), 0)
+        self.assertEqual(self.read_got(), ["\n", "n", "y", ""])   # the third its own y, not a leftover Enter ("no")
+
+    def test_golden_install_answers_node(self):
+        # the release's installer stops at node's question on Linux (ade-cli 0.2.22, A53); on macOS (Homebrew) it does not ask
+        installer = ('"$FAKE_PY" "$FAKE_ASKER" < /dev/tty > /dev/tty || exit 1\n'
+                     "mkdir -p ~/.local/bin && printf '#!/bin/sh\\necho ade 0.2.22\\n' > ~/.local/bin/ade && chmod +x ~/.local/bin/ade\n")
+        for asks, want in (([["key", "Install node now? [y/N]"]], ["y", ""]), ([], [""])):
+            run, d = self.drill(asks, installer)
+            self.assertEqual(d.install(), "ade 0.2.22 (the release, as curl ... | bash installs it)")
+            self.assertEqual(self.read_got(), want)
+
+    def test_guide_txt_node_and_chromium(self):
+        rows = [r.rstrip("\n").split("\t") for r in open(os.path.join(G, "answers", "guide.txt")) if r.strip() and not r.startswith("#")]
+        maybe = {r[0][1:]: r[1:] for r in rows if r[0].startswith("?")}
+        self.assertEqual(maybe.get("Install node now?"), ["y"])
+        self.assertEqual(maybe.get("Install Chromium for the agents' browser"), ["n"])
+        # guide() takes both: the fake `ade setup` asks them first (one key each, as ade 0.2.22 at a colour terminal),
+        # then the guide's own questions in order
+        asks = [["key", "Install node now? [y/N]"], ["key", CHROMIUM]]
+        asks += [["key" if r[-1] in ("y", "n") else "line", r[0]] for r in rows if not r[0].startswith("?")]
+        run, d = self.drill(asks); acted = []
+        class Second:
+            def wait(self, timeout): return 0
+        def act(do):
+            acted.append(do)
+            if do == "@second-terminal": d.second = Second()
+        d.act = act
+        os.makedirs(os.path.join(d.home, "hubs", run.HUB)); open(os.path.join(d.home, "hubs", run.HUB, "hub.conf"), "w").close()
+        d.guide()
+        typed = {"@enter": "", "@hub": run.HUB, "@token": run.TOKEN}
+        want = ["y", "n"] + [r[-1] if r[-1] in ("y", "n") else typed.get(r[-1], r[-1]) + "\n" for r in rows if not r[0].startswith("?")] + [""]
+        self.assertEqual(self.read_got(), want)
+        self.assertEqual(acted, ["@second-terminal", "@message-the-bot", "@lock"])
+
+
+class Matrix(unittest.TestCase):
+    def test_matrix_brain_macos_age(self):
+        # story D8: ade-brain's key tests need age, and the macOS runner has none
+        m = json.load(open(os.path.join(ROOT, "drills", "matrix.json")))
+        rows = [s for s in m["suites"] if s["repo"] == "ade-brain" and s["os"] == "macos-latest"]
+        self.assertEqual(len(rows), 1)
+        self.assertRegex(rows[0].get("setup", ""), r"\bbrew install age\b")
 
 
 if __name__ == "__main__":

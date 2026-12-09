@@ -125,10 +125,10 @@ class Raw(g.Drill):
             asked[q] = asked.get(q, 0) + 1; need(asked[q] <= 3, "asked again and again at %s: [%s]" % (screen, q))
             shown = " then ".join({"@token": "<the bot token, hidden>", "@enter": "Enter", "@hub": g.HUB}.get(a, a) for a in acts)
             self.prompts.append({"screen": screen, "question": q, "answer": shown})
+            start = len(t.raw)   # the screen from this answer on: answer() may already read the next question
             for a in acts:
                 if a in ("@second-terminal", "@message-the-bot", "@lock"): self.act(a)
-                else: t.send({"@token": g.TOKEN, "@hub": g.HUB, "@enter": "", "@stop": "stop"}.get(a, a))
-            start = len(t.raw)
+                else: t.answer({"@token": g.TOKEN, "@hub": g.HUB, "@enter": "", "@stop": "stop"}.get(a, a))
 
     def act(self, do):
         """what the guide sends the person away to do: a second terminal (each typed line is a terminal-only prompt)"""

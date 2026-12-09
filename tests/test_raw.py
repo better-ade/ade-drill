@@ -1,11 +1,25 @@
 """Tests of the raw-Ubuntu drill's own parts (story D4). No network, no Docker: the drill itself runs in CI."""
-import json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.request
+import importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 R = os.path.join(ROOT, "drills", "raw")
 G = os.path.join(ROOT, "drills", "golden")
 sys.path.insert(0, R)
 import flow  # noqa: E402
+
+# ade 0.2.22's prompts, as the drill's converse sees them (the screen's last line)
+CHROMIUM = "Install Chromium for the agents' browser (about 150 MB)? This runs: npx -y @playwright/mcp@0.0.84 install-browser --with-deps chromium [y/N]"
+EXTRAS = "Install bat poppler-utils chafa now? This runs: sudo apt-get install -y bat poppler-utils chafa [y/N]"
+CLAUDE = "Claude Code is not installed. Install it now? This runs: curl -fsSL https://claude.ai/install.sh | bash [y/N]"
+
+
+def raw_run():
+    """drills/raw/run.py, by its path; what it sets in the environment when loaded is put back"""
+    keep = dict(os.environ)
+    try:
+        spec = importlib.util.spec_from_file_location("raw_run", os.path.join(R, "run.py"))
+        run = importlib.util.module_from_spec(spec); spec.loader.exec_module(run); return run
+    finally: os.environ.clear(); os.environ.update(keep)
 
 README = """# ade
 
@@ -112,6 +126,28 @@ class Prompts(unittest.TestCase):
         self.assertIsNone(a("Press Enter when done (or type later):", "something new"))
         self.assertIsNone(a("Favourite colour:"))
         self.assertEqual(a("What now? [retry]:"), ["@stop"])
+
+    def test_raw_answers_chromium(self):
+        rules = flow.parse_rules(open(os.path.join(R, "answers.txt")).read())
+        self.assertEqual(flow.answer_for(CHROMIUM, "", rules), ["n"])
+        self.assertEqual(flow.answer_for(CLAUDE, "", rules), ["y"])
+
+    def test_raw_converse_uses_answer(self):
+        # the 2026-12-08 run's three yes/no questions, each on one key (tests/fakes/ask.py, as ade 0.2.22 at a colour
+        # terminal, "no" or "yes" and the next question in one write): the Claude Code question gets its own y
+        run = raw_run(); d = tempfile.mkdtemp(); t = None
+        try:
+            ask, got = os.path.join(d, "ask.json"), os.path.join(d, "got.json")
+            with open(ask, "w") as f: json.dump([["key", CHROMIUM], ["key", EXTRAS], ["key", CLAUDE]], f)
+            env = {"PATH": os.environ["PATH"], "HOME": d, "TERM": "xterm-256color", "LANG": "C.UTF-8", "FAKE_ASK": ask, "FAKE_GOT": got}
+            t = run.g.Term([sys.executable, os.path.join(ROOT, "tests", "fakes", "ask.py")], d, env)
+            r = run.Raw.__new__(run.Raw); r.rules = flow.parse_rules(open(os.path.join(R, "answers.txt")).read()); r.prompts = []
+            self.assertEqual(r.converse(t, "guide", 60), 0)
+            with open(got) as f: self.assertEqual(json.load(f)[1:], ["n", "y", ""])   # nothing left over for the next question
+            self.assertEqual([p["question"] for p in r.prompts], [CHROMIUM, EXTRAS, CLAUDE])
+        finally:
+            if t: t.close()
+            shutil.rmtree(d)
 
     def test_prompts_after_the_bot_token_are_findings(self):
         p = [{"question": "Install git now?"}, {"question": "Bot token (hidden; Enter skips):"},

@@ -2,6 +2,8 @@
 # then what to type (see guide() in run.py for the @ words). Order matters: each line is waited for after the one before.
 ?This runs: sudo apt-get	n
 ?This runs: brew install	n
+?Install node now?	y
+?Install Chromium for the agents' browser	n
 ?Set up now?	y
 ?Open the GitHub address in this computer's browser?	y
 ?Your name, for git commits	Drill Owner
