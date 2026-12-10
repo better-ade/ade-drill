@@ -35,16 +35,58 @@ grep -q 'bash drills/ui-tour.sh' .github/workflows/ci.yml && grep -q 'name: ade-
 python3 tests/test_golden.py 2>&1 | tail -4 | grep -q '^OK' || { echo "FAIL tests/test_golden.py"; python3 tests/test_golden.py 2>&1 | tail -20; rc=1; }
 grep -q 'drills/golden.sh' .github/workflows/ci.yml && grep -q 'upload-artifact@' .github/workflows/ci.yml && grep -q 'ade-cli-release' .github/workflows/nightly.yml ||
   { echo "FAIL CI does not run the golden drill, upload its report, or take the release dispatch"; rc=1; }
+# the terminal drill (story D10): its parts parse and its logic passes offline (d10_logic); the drill itself needs
+# Linux, Xvfb and the network, and CI runs it on every pull request and nightly
+for f in drills/terminal/*.py drills/terminal/*.sh drills/terminal/bin/*; do
+  case "$f" in *.py|*/claude) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" ;; *) bash -n "$f" ;; esac || { echo "FAIL syntax $f"; rc=1; }
+  case "$f" in drills/terminal/bin/*) [ -x "$f" ] || { echo "FAIL not executable $f"; rc=1; } ;; esac
+done
+python3 tests/test_terminal.py 2>&1 | tail -4 | grep -q '^OK' || { echo "FAIL tests/test_terminal.py"; python3 tests/test_terminal.py 2>&1 | tail -20; rc=1; }
+# d10_ci: ci.yml runs the drill on every pull request, the nightly runs it from the matrix, and both upload its
+# screenshots and log as the `terminal` artifact even when it fails
+python3 - <<'PY' || rc=1
+import re, sys
+bad = []
+def job(text, name):
+    m = re.search(r"(?ms)^  %s:\n(.*?)(?=^  [\w-]+:\n|\Z)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def uploads(block, cond):
+    for step in re.split(r"(?m)^      - ", block):
+        if "upload-artifact@" in step and re.search(r"(?m)^\s+name: terminal$", step) and re.search(r"(?m)^\s+if: %s$" % re.escape(cond), step):
+            return re.search(r"(?m)^\s+path: \$\{\{ runner\.temp \}\}/terminal$", step) is not None
+    return False
+ci = open(".github/workflows/ci.yml").read(); t = job(ci, "terminal")
+if not t: bad.append("ci.yml has no terminal job")
+if not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*(#.*)?$", t): bad.append("ci.yml's terminal job does not run on ubuntu-24.04")
+if not re.search(r"(?m)^  pull_request:", ci): bad.append("ci.yml does not run on pull requests")
+if re.search(r"(?m)^    if: ", t): bad.append("ci.yml's terminal job is limited by an if:, so it does not run on every pull request")
+if "bash drills/terminal/ci-tools.sh" not in t or "bash drills/terminal.sh" not in t: bad.append("ci.yml's terminal job does not set up and run drills/terminal.sh")
+if "TERMINAL_OUT: ${{ runner.temp }}/terminal" not in t: bad.append("ci.yml's terminal job does not write to runner.temp/terminal")
+if not uploads(t, "always()"): bad.append("ci.yml does not upload runner.temp/terminal as the terminal artifact even when it fails")
+m = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", t)
+if not m or int(m.group(1)) > 30: bad.append("ci.yml's terminal job has no timeout of at most 30 minutes")
+n = open(".github/workflows/nightly.yml").read(); d = job(n, "drill")
+if "bash drills/run.sh ${{ matrix.name }}" not in d or "TERMINAL_OUT: ${{ runner.temp }}/terminal" not in d: bad.append("the nightly does not run the drill from the matrix with TERMINAL_OUT")
+if not uploads(d, "always() && matrix.name == 'terminal'"): bad.append("the nightly does not upload runner.temp/terminal as the terminal artifact even when it fails")
+print("\n".join("FAIL " + b for b in bad)) if bad else None
+sys.exit(1 if bad else 0)
+PY
 python3 - <<'PY' || rc=1
 import json, os, sys
 m = json.load(open("drills/matrix.json")); bad = []
+# d10_suite: ade-terminal's typecheck and unit tests at main, on Node 20 as its own CI, with the shells its tests run
+want = {"repo": "ade-terminal", "os": "ubuntu-latest", "command": "npm ci && npx tsc --noEmit && npm test",
+        "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version"}
+if want not in m["suites"]: bad.append(f"no ade-terminal suite as story D10 gives it: {want}")
+# the v0.38.0 AppImage aborts on Ubuntu 26.04 (ubuntu-latest), so the terminal drill runs on 24.04 until ade-terminal fixes it
+if {"name": "terminal", "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh"} not in m["drills"]: bad.append("no terminal drill on ubuntu-24.04 with its ci-tools setup")
 for s in m["suites"]:
     for k in ("repo", "os", "command"):
         if not s.get(k): bad.append(f"suite missing {k}: {s}")
     if s.get("os") not in ("ubuntu-latest", "macos-latest"): bad.append(f"unknown os: {s}")
 for d in m["drills"]:
     if not os.path.isfile(f"drills/{d['name']}.sh"): bad.append(f"no drills/{d['name']}.sh")
-    if d.get("os") not in ("ubuntu-latest", "macos-latest"): bad.append(f"unknown os: {d}")
+    if d.get("os") not in ("ubuntu-latest", "ubuntu-24.04", "macos-latest"): bad.append(f"unknown os: {d}")
     if d["name"] == "raw-ubuntu" and (d.get("target") not in ("server", "desktop") or d.get("os") != "ubuntu-latest"): bad.append(f"raw-ubuntu needs a target (server or desktop) on ubuntu-latest: {d}")
 raw = {(d.get("target"), d.get("ade", "")) for d in m["drills"] if d["name"] == "raw-ubuntu"}
 if raw != {(t, a) for t in ("server", "desktop") for a in ("", "main")}: bad.append(f"raw-ubuntu must run server and desktop, on the release and on main: {sorted(raw)}")
