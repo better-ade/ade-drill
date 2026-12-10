@@ -35,6 +35,52 @@ def pin():
     return m and m.group(1)
 
 
+CI_TOOLS = os.path.join(ROOT, "drills", "terminal", "ci-tools.sh")
+NOBLE = "2.52.6-0ubuntu0.24.04.2"  # webkit2gtk-driver on Ubuntu 24.04
+RESOLUTE = "2.52.6-0ubuntu0.26.04.2"  # webkitgtk-webdriver on Ubuntu 26.04
+
+
+def apt_offers(t, **candidates):
+    """a stand-in apt-cache whose `policy <package>` answers as apt does: the candidate version, `(none)` for a package
+    apt knows with nothing to install, and nothing at all for one it does not know"""
+    stub = os.path.join(t, "bin"); os.makedirs(stub, exist_ok=True)
+    table = "".join(f'  {k}) echo "{k}:"; echo "  Installed: (none)"; echo "  Candidate: {v}";;\n'
+                    for k, v in candidates.items())
+    write(os.path.join(stub, "apt-cache"), f'#!/bin/bash\n[ "$1" = policy ] || exit 1\ncase "$2" in\n{table}esac\nexit 0\n')
+    os.chmod(os.path.join(stub, "apt-cache"), 0o755)
+    return {"PATH": stub + os.pathsep + os.environ["PATH"]}
+
+
+def webdriver_package(**candidates):
+    with tempfile.TemporaryDirectory() as t:
+        return run(["bash", CI_TOOLS, "--webdriver-package"], env=apt_offers(t, **candidates))
+
+
+class CiTools(unittest.TestCase):
+    """the WebDriver package by what apt offers: webkitgtk-webdriver (Ubuntu 26.04 on), else webkit2gtk-driver (24.04)"""
+
+    def test_it_picks_webkitgtk_webdriver_when_apt_offers_it(self):
+        r = webdriver_package(**{"webkitgtk-webdriver": RESOLUTE, "webkit2gtk-driver": "(none)"})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "webkitgtk-webdriver"), r.stderr)
+
+    def test_it_picks_webkit2gtk_driver_when_that_is_all_apt_offers(self):
+        for offers in ({"webkitgtk-webdriver": "(none)", "webkit2gtk-driver": NOBLE}, {"webkit2gtk-driver": NOBLE}):
+            r = webdriver_package(**offers)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "webkit2gtk-driver"), (offers, r.stderr))
+
+    def test_it_stops_when_apt_offers_neither(self):
+        r = webdriver_package(**{"webkitgtk-webdriver": "(none)", "webkit2gtk-driver": "(none)"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertIn("neither webkitgtk-webdriver nor webkit2gtk-driver", r.stderr)
+
+    def test_it_installs_the_package_it_picked_and_never_skips_it(self):
+        s = read(CI_TOOLS)
+        self.assertRegex(s, r'(?m)^wd="\$\(webdriver_package\)" \|\| \{ .*exit 1; \}$')
+        self.assertRegex(s, r'(?m)apt-get install .*"\$wd"')
+        self.assertNotIn("webkit2gtk-driver xvfb", s, "the package is not named in the install line")
+
+
 class Pin(unittest.TestCase):
     """d10_pin"""
 
@@ -199,6 +245,20 @@ class FileManagerRecord(unittest.TestCase):
         self.assertEqual(filemanager.NAME, "org.freedesktop.FileManager1")
         self.assertEqual(filemanager.PATH, "/org/freedesktop/FileManager1")
         self.assertIn('<method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/>', filemanager.XML)
+
+    def test_the_stand_in_registers_with_the_call_glib_has_not_deprecated(self):
+        """PyGObject 3.56 (Ubuntu 26.04, GLib 2.88) warns on register_object, and the warning came before `ready`;
+        GLib before 2.84 (Ubuntu 24.04) has only register_object"""
+        class Old:
+            def __init__(self): self.calls = []
+            def register_object(self, *a): self.calls.append(("register_object",) + a); return 7
+        class New(Old):
+            def register_object(self, *a): raise AssertionError("deprecated call used")
+            def register_object_with_closures2(self, *a): self.calls.append(("register_object_with_closures2",) + a); return 8
+        call = lambda *a: None
+        for conn, method, rid in ((New(), "register_object_with_closures2", 8), (Old(), "register_object", 7)):
+            self.assertEqual(filemanager.register(conn, "iface", call), rid)
+            self.assertEqual(conn.calls, [(method, filemanager.PATH, "iface", call, None, None)])
 
     def test_the_stand_in_xdg_open_records_and_opens_nothing(self):
         with tempfile.TemporaryDirectory() as t:

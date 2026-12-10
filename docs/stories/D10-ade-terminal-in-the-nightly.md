@@ -26,11 +26,11 @@ passed on a rerun. Nothing checks main every night, and nothing checks the relea
      { "repo": "ade-skills",         "os": "ubuntu-latest", "command": "bash tests/run.sh",
        "setup": "npm install -g @anthropic-ai/claude-code@2.1.330 && curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar xz gitleaks && sudo mv gitleaks /usr/local/bin/" },
 +    { "repo": "ade-terminal",       "os": "ubuntu-latest", "command": "npm ci && npx tsc --noEmit && npm test",
-+      "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh" }
++      "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version" }
    ],
 ```
-ade-terminal's CI uses Node 20, so the suite runs on Node 20. If the runner's default differs, the builder pins it in
-the setup.
+ade-terminal's CI uses Node 20, so the suite runs on Node 20. The runner's default differs (Node 24 on ubuntu-latest,
+now Ubuntu 26.04, with no Node 20 in its tool cache), so the setup pins it with the runner's `n` and prints the version.
 
 ### B. The drill `terminal`: the released Linux app, driven with WebDriver
 
@@ -38,7 +38,8 @@ the setup.
   - Downloads the AppImage for the machine (amd64 on CI, aarch64 on an arm64 Linux or Docker) of the ade-terminal
     release pinned in `drills/pins.sh`
     (`ADE_TERMINAL_REF`, default `v0.38.0`), and checks it against the release's `SHA256SUMS`.
-  - Starts it under Xvfb with `tauri-driver` and `WebKitWebDriver` (`webkit2gtk-driver`) on a stand-in hub.
+  - Starts it under Xvfb with `tauri-driver` and `WebKitWebDriver` on a stand-in hub. The WebDriver package is
+    `webkitgtk-webdriver` on Ubuntu 26.04 and `webkit2gtk-driver` before it; the setup installs whichever apt offers.
   - Uses each feature below the way a person would: clicks and keys in the real webview, with no test hook in the app.
   - Prints `ok <feature>` or `FAIL <feature>: <why>` for each feature, and `ok` as its last line only when all pass.
   - Saves a screenshot after each step.
@@ -63,7 +64,8 @@ the setup.
 
 ## Acceptance criteria (each named by its test)
 1. **d10_suite** (`tests/run.sh`): `drills/matrix.json` has the ade-terminal suite on `ubuntu-latest` with the
-   command and setup above.
+   command `npm ci && npx tsc --noEmit && npm test` and the setup
+   `sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version`.
 2. **d10_pin** (`tests/test_terminal.py`):
    - `drills/pins.sh` names `ADE_TERMINAL_REF`, and the `pins` drill fails when that tag does not exist.
    - `bash drills/terminal.sh --pin` prints the pin.

@@ -40,6 +40,13 @@ def opened(log):
     return [f"{e['method']} {u}" for e in entries(log) if e.get("method") == "xdg-open" for u in e.get("uris", [])]
 
 
+def register(conn, iface, call):
+    """export the stand-in at PATH. GLib 2.84 added register_object_with_closures2 and PyGObject 3.56 (Ubuntu 26.04)
+    warns on the older register_object, the only one before it (Ubuntu 24.04)"""
+    reg = getattr(conn, "register_object_with_closures2", None) or conn.register_object
+    return reg(PATH, iface, call, None, None)
+
+
 def serve(log):
     from gi.repository import Gio, GLib
     iface = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
@@ -50,7 +57,7 @@ def serve(log):
         with open(log, "a") as f: f.write(record(method, uris, startup_id) + "\n")
         invocation.return_value(None)
 
-    def bus(conn, name): conn.register_object(PATH, iface, call, None, None)
+    def bus(conn, name): register(conn, iface, call)
     def got(conn, name): print("ready", flush=True)
     def lost(conn, name):
         print(f"stand-in file manager: could not own {NAME} on the session bus", file=sys.stderr, flush=True); loop.quit()
