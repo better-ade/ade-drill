@@ -43,6 +43,9 @@ now Ubuntu 26.04, with no Node 20 in its tool cache), so the setup pins it with 
   - Uses each feature below the way a person would: clicks and keys in the real webview, with no test hook in the app.
   - Prints `ok <feature>` or `FAIL <feature>: <why>` for each feature, and `ok` as its last line only when all pass.
   - Saves a screenshot after each step.
+- The drill runs on `ubuntu-24.04`, not `ubuntu-latest`. ubuntu-latest is now Ubuntu 26.04, and there the v0.38.0
+  AppImage aborts as it starts under Xvfb ("Could not create default EGL display: EGL_BAD_PARAMETER"). The drill goes
+  back to ubuntu-latest when the follow-up, an ade-terminal story: the AppImage runs on Ubuntu 26.04, is done.
 - `drills/terminal/`: the stand-in hub and its files, the stand-in file manager, and the driver script.
 - Why this works on a release: wry turns on WebKitGTK automation in any build when the process has
   `TAURI_WEBVIEW_AUTOMATION=true`, and `tauri-driver` sets it. This is ade-terminal's design
@@ -58,7 +61,7 @@ now Ubuntu 26.04, with no Node 20 in its tool cache), so the setup pins it with 
 ```diff
 -    { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" }
 +    { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" },
-+    { "name": "terminal",   "os": "ubuntu-latest", "setup": "bash drills/terminal/ci-tools.sh" }
++    { "name": "terminal",   "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh" }
    ]
 ```
 
@@ -83,10 +86,10 @@ now Ubuntu 26.04, with no Node 20 in its tool cache), so the setup pins it with 
      through `xdg-open`, whichever the app uses.
    - The file is never opened.
 9. **d10_ci**:
-   - `.github/workflows/ci.yml` runs the drill on every pull request.
-   - The nightly runs it from the matrix.
+   - `.github/workflows/ci.yml` runs the drill on every pull request, on `ubuntu-24.04` (section B says why).
+   - The nightly runs it from the matrix, where its entry is on `ubuntu-24.04`.
    - Both upload the screenshots and the drill's log as the `terminal` artifact, even when it fails.
-   - `tests/run.sh` checks all three.
+   - `tests/run.sh` checks all of these, the runner included.
 10. **d10_logic** (`tests/test_terminal.py`, run by `tests/run.sh`, offline): the drill's own logic: the pin, the
     checksum, the step report (`ok`/`FAIL` lines and the last line), and the stand-in file manager's record.
 

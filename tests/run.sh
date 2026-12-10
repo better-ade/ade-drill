@@ -57,6 +57,7 @@ def uploads(block, cond):
     return False
 ci = open(".github/workflows/ci.yml").read(); t = job(ci, "terminal")
 if not t: bad.append("ci.yml has no terminal job")
+if not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*(#.*)?$", t): bad.append("ci.yml's terminal job does not run on ubuntu-24.04")
 if not re.search(r"(?m)^  pull_request:", ci): bad.append("ci.yml does not run on pull requests")
 if re.search(r"(?m)^    if: ", t): bad.append("ci.yml's terminal job is limited by an if:, so it does not run on every pull request")
 if "bash drills/terminal/ci-tools.sh" not in t or "bash drills/terminal.sh" not in t: bad.append("ci.yml's terminal job does not set up and run drills/terminal.sh")
@@ -77,14 +78,15 @@ m = json.load(open("drills/matrix.json")); bad = []
 want = {"repo": "ade-terminal", "os": "ubuntu-latest", "command": "npm ci && npx tsc --noEmit && npm test",
         "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version"}
 if want not in m["suites"]: bad.append(f"no ade-terminal suite as story D10 gives it: {want}")
-if {"name": "terminal", "os": "ubuntu-latest", "setup": "bash drills/terminal/ci-tools.sh"} not in m["drills"]: bad.append("no terminal drill on ubuntu-latest with its ci-tools setup")
+# the v0.38.0 AppImage aborts on Ubuntu 26.04 (ubuntu-latest), so the terminal drill runs on 24.04 until ade-terminal fixes it
+if {"name": "terminal", "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh"} not in m["drills"]: bad.append("no terminal drill on ubuntu-24.04 with its ci-tools setup")
 for s in m["suites"]:
     for k in ("repo", "os", "command"):
         if not s.get(k): bad.append(f"suite missing {k}: {s}")
     if s.get("os") not in ("ubuntu-latest", "macos-latest"): bad.append(f"unknown os: {s}")
 for d in m["drills"]:
     if not os.path.isfile(f"drills/{d['name']}.sh"): bad.append(f"no drills/{d['name']}.sh")
-    if d.get("os") not in ("ubuntu-latest", "macos-latest"): bad.append(f"unknown os: {d}")
+    if d.get("os") not in ("ubuntu-latest", "ubuntu-24.04", "macos-latest"): bad.append(f"unknown os: {d}")
     if d["name"] == "raw-ubuntu" and (d.get("target") not in ("server", "desktop") or d.get("os") != "ubuntu-latest"): bad.append(f"raw-ubuntu needs a target (server or desktop) on ubuntu-latest: {d}")
 raw = {(d.get("target"), d.get("ade", "")) for d in m["drills"] if d["name"] == "raw-ubuntu"}
 if raw != {(t, a) for t in ("server", "desktop") for a in ("", "main")}: bad.append(f"raw-ubuntu must run server and desktop, on the release and on main: {sorted(raw)}")
