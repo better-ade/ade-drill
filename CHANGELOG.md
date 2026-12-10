@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- ade-terminal in the nightly (story D10): its typecheck and unit tests at main (Node 20), and the `terminal` drill,
+  which drives the released Linux app through WebDriver with a stand-in hub, claude and file manager. CI runs the drill
+  on every pull request and uploads its screenshots and log as `terminal`.
 - The `raw-ubuntu` drill's recording mode (story D4, `RAW_RECORD=1`, desktop only, never with the real bot): the run's
   own screens and the phone's chat as an MP4 under 90 s and 10 MB plus a poster, redacted (no token, chat id, home path
   or email), titled "recorded in CI" and captioned where the stand-ins are. CI's desktop job on ade main uploads it as

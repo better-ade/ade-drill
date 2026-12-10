@@ -1,0 +1,7 @@
+#!/bin/bash
+# The stand-in xdg-open and default app (story D10), not a real one: it records each call to the stand-in file
+# manager's log and opens nothing, so the drill can tell if the app opened a file instead of showing it. It is first on
+# the drill's PATH, and the default app for every type in the drill's ~/.config/mimeapps.list, which is what the
+# release's own xdg-open (first on the app's PATH, from the AppImage's AppRun) and gio open look up. Python runs
+# isolated (-I): AppRun exports PYTHONHOME and PYTHONPATH.
+python3 -I -c 'import json, sys; print(json.dumps({"method": "xdg-open", "uris": sys.argv[1:], "startup_id": ""}))' "$@" >> "${TERMINAL_FM_LOG:-/dev/null}"

@@ -10,7 +10,9 @@
     { "repo": "ade-brain",          "os": "macos-latest",  "command": "bash tests/run.sh",
       "setup": "command -v age >/dev/null || brew install age; command -v gitleaks >/dev/null || brew install gitleaks" },
     { "repo": "ade-skills",         "os": "ubuntu-latest", "command": "bash tests/run.sh",
-      "setup": "npm install -g @anthropic-ai/claude-code@2.1.330 && curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar xz gitleaks && sudo mv gitleaks /usr/local/bin/" }
+      "setup": "npm install -g @anthropic-ai/claude-code@2.1.330 && curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar xz gitleaks && sudo mv gitleaks /usr/local/bin/" },
+    { "repo": "ade-terminal",       "os": "ubuntu-latest", "command": "npm ci && npx tsc --noEmit && npm test",
+      "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version" }
   ],
   "drills": [
     { "name": "pins",    "os": "ubuntu-latest" },
@@ -22,6 +24,7 @@
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "server" },
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop" },
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "server", "ade": "main" },
-    { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" }
+    { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" },
+    { "name": "terminal",   "os": "ubuntu-latest", "setup": "bash drills/terminal/ci-tools.sh" }
   ]
 }

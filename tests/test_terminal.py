@@ -1,0 +1,281 @@
+"""Tests of the terminal drill (story D10): the pin, the checksum, the step report, the stand-in file manager's record,
+the stand-in claude and the stand-in hub. Offline: no app, no Xvfb, no WebDriver and no network. The drill itself
+(drills/terminal.sh) runs in CI on every pull request and nightly."""
+import json, os, platform, re, subprocess, sys, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "drills", "terminal"))
+import drill  # noqa: E402
+import filemanager  # noqa: E402
+
+SH = os.path.join(ROOT, "drills", "terminal.sh")
+PINS = os.path.join(ROOT, "drills", "pins.sh")
+BIN = os.path.join(ROOT, "drills", "terminal", "bin")
+
+
+def read(path):
+    with open(path) as f: return f.read()
+
+
+def write(path, data):
+    with open(path, "wb" if isinstance(data, bytes) else "w") as f: f.write(data)
+
+
+def run(cmd, env=None, cwd=None):
+    return subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, **(env or {})), cwd=cwd)
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=drill", "-c", "user.email=drill@example.invalid", "-c", "init.defaultBranch=main",
+                    *args], cwd=cwd, check=True, capture_output=True)
+
+
+def pin():
+    m = re.search(r'^ADE_TERMINAL_REF="\$\{ADE_TERMINAL_REF:-(v[0-9.]+)\}"', read(PINS), re.M)
+    return m and m.group(1)
+
+
+class Pin(unittest.TestCase):
+    """d10_pin"""
+
+    def test_pins_names_the_terminal_release_and_checks_it_is_a_tag(self):
+        self.assertTrue(pin(), "drills/pins.sh names the ade-terminal release the drill drives, overridable")
+        self.assertRegex(read(PINS), r'tag_exists ade-terminal "\$ADE_TERMINAL_REF" \|\| fail ')
+
+    def test_the_drill_prints_its_pin(self):
+        self.assertEqual(run(["bash", SH, "--pin"], {"ADE_TERMINAL_REF": ""}).stdout.strip(), pin())
+        self.assertEqual(run(["bash", SH, "--pin"], {"ADE_TERMINAL_REF": "v9.9.9"}).stdout.strip(), "v9.9.9")
+
+    def test_no_terminal_version_is_written_anywhere_but_pins(self):
+        for f in ("terminal.sh", "terminal/drill.py", "terminal/drive.py", "terminal/filemanager.py"):
+            self.assertNotRegex(read(os.path.join(ROOT, "drills", f)), r"(?<![\d.])v?0\.\d+\.\d+", f + " names no ade-terminal version")
+
+    def test_the_pins_drill_fails_when_the_terminal_tag_does_not_exist(self):
+        """pins.sh against a local stand-in org: the same clones and tag checks, no network"""
+        with tempfile.TemporaryDirectory() as t:
+            ui = re.search(r'^ADE_UI_TOUR_REF="\$\{ADE_UI_TOUR_REF:-(v[0-9.]+)\}"', read(PINS), re.M).group(1)
+            files = {
+                "ade-cli": {"ade": 'ADE_METHOD_REF="${ADE_METHOD_REF:-v1.0.0}"\nADE_REGISTRY_REF="${ADE_REGISTRY_REF:-v1.0.0}"\n'},
+                "ade-brain": {"bin/lib.sh": "method_pin() { echo v1.0.0; }\n"},
+                "ade-method": {"ade.json": json.dumps({"specialists": {"ref": "v1.0.0"}, "bmad": {"ref": "abc123"}})},
+                "ade-agent-registry": {}, "ade-terminal": {}}
+            tags = {"ade-cli": [ui], "ade-method": ["v1.0.0"], "ade-agent-registry": ["v1.0.0"], "ade-terminal": [pin()]}
+            for repo, fs in files.items():
+                d = os.path.join(t, repo); os.makedirs(d)
+                for p, text in dict(fs, README="stand-in\n").items():
+                    os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
+                    write(os.path.join(d, p), text)
+                git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-qm", "stand-in")
+                for tag in tags.get(repo, []): git(d, "tag", tag)
+            fake = os.path.join(t, "bin"); os.makedirs(fake)
+            write(os.path.join(fake, "curl"), "#!/bin/sh\necho 200\n"); os.chmod(os.path.join(fake, "curl"), 0o755)
+            env = {"DRILL_ORG": "file://" + t, "PATH": fake + os.pathsep + os.environ["PATH"], "ADE_UI_TOUR_REF": "",
+                   "GITHUB_TOKEN": ""}
+            good = run(["bash", PINS], dict(env, ADE_TERMINAL_REF=""))
+            self.assertEqual(good.stdout.strip().splitlines()[-1:], ["ok"], good.stdout + good.stderr)
+            bad = run(["bash", PINS], dict(env, ADE_TERMINAL_REF="v9.9.9"))
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertNotIn("ok", bad.stdout.splitlines())
+            self.assertIn("ade-terminal v9.9.9, which is not a tag", bad.stderr)
+
+
+class Checksum(unittest.TestCase):
+    """d10_checksum"""
+
+    def test_the_asset_is_the_appimage_for_the_machine(self):
+        self.assertEqual(drill.asset_name("v1.2.3", "x86_64"), "Better.Terminal_1.2.3_amd64.AppImage")
+        self.assertEqual(drill.asset_name("v1.2.3", "amd64"), "Better.Terminal_1.2.3_amd64.AppImage")
+        self.assertEqual(drill.asset_name("v1.2.3", "aarch64"), "Better.Terminal_1.2.3_aarch64.AppImage")
+        self.assertEqual(drill.asset_name("v1.2.3", "arm64"), "Better.Terminal_1.2.3_aarch64.AppImage")
+        with self.assertRaises(drill.Refused): drill.asset_name("v1.2.3", "riscv64")
+
+    def test_sums_are_read_as_sha256sum_writes_them(self):
+        a, b = "a" * 64, "B" * 64
+        self.assertEqual(drill.parse_sums(f"{a}  one.AppImage\n\n{b} *two.AppImage\nnot a line\n"),
+                         {"one.AppImage": a, "two.AppImage": b.lower()})
+
+    def test_a_matching_appimage_passes_and_any_other_is_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "x.AppImage"); write(f, b"the app")
+            good = drill.sha256(f)
+            self.assertEqual(drill.check_sum(f, "x.AppImage", f"{good}  x.AppImage\n"), good)
+            with self.assertRaisesRegex(drill.Refused, "sha256"):
+                drill.check_sum(f, "x.AppImage", f"{'0' * 64}  x.AppImage\n")
+            with self.assertRaisesRegex(drill.Refused, "not in the release's SHA256SUMS"):
+                drill.check_sum(f, "x.AppImage", f"{good}  other.AppImage\n")
+            with self.assertRaisesRegex(drill.Refused, "no SHA256SUMS"):
+                drill.check_sum(f, "x.AppImage", None)
+
+    def release(self, t, sums):
+        """a stand-in release at file://<t>, as DRILL_ORG serves it: the app for this machine and maybe SHA256SUMS"""
+        name = drill.asset_name(pin(), platform.machine())
+        d = os.path.join(t, "ade-terminal", "releases", "download", pin()); os.makedirs(d)
+        write(os.path.join(d, name), b"not the real app")
+        if sums is not None: write(os.path.join(d, "SHA256SUMS"), sums(drill.sha256(os.path.join(d, name)), name))
+        return {"DRILL_ORG": "file://" + t, "ADE_TERMINAL_REF": "", "TERMINAL_OUT": os.path.join(t, "out")}
+
+    def test_the_drill_refuses_an_appimage_whose_sum_is_wrong(self):
+        with tempfile.TemporaryDirectory() as t:
+            got = run(["bash", SH], self.release(t, lambda s, n: f"{'0' * 64}  {n}\n"))
+            self.assertNotEqual(got.returncode, 0)
+            lines = got.stdout.strip().splitlines()
+            self.assertTrue(any(re.match(r"FAIL release: .*sha256", l) for l in lines), got.stdout)
+            for f in drill.FEATURES[1:]: self.assertIn(f"FAIL {f}: not run", got.stdout)
+            self.assertNotEqual(lines[-1], "ok")
+            self.assertTrue(os.path.isfile(os.path.join(t, "out", "terminal.log")))
+
+    def test_the_drill_refuses_a_release_with_no_sums(self):
+        with tempfile.TemporaryDirectory() as t:
+            got = run(["bash", SH], self.release(t, None))
+            self.assertNotEqual(got.returncode, 0)
+            self.assertRegex(got.stdout, r"FAIL release: .*no SHA256SUMS")
+            self.assertNotEqual(got.stdout.strip().splitlines()[-1], "ok")
+
+    def test_the_drill_takes_an_appimage_whose_sum_matches(self):
+        with tempfile.TemporaryDirectory() as t:
+            got = run(["bash", SH], self.release(t, lambda s, n: f"{s}  {n}\n"))
+            self.assertRegex(got.stdout, r"(?m)^ok release: ")
+            self.assertNotEqual(got.stdout.strip().splitlines()[-1], "ok")   # a stand-in app goes no further
+
+
+class StepReport(unittest.TestCase):
+    """d10_logic: one line per feature, ok last only when every feature passed"""
+
+    def test_every_feature_ok_ends_in_ok(self):
+        r = drill.Report(["a", "b"])
+        r.ok("a"); r.ok("b", "detail")
+        self.assertEqual(r.finish(), ["ok a", "ok b: detail", "ok"])
+        self.assertTrue(r.passed())
+
+    def test_one_failure_and_there_is_no_ok(self):
+        r = drill.Report(["a", "b"])
+        r.ok("a"); r.fail("b", "the strip is on the left")
+        self.assertEqual(r.finish(), ["ok a", "FAIL b: the strip is on the left"])
+        self.assertFalse(r.passed())
+
+    def test_a_feature_never_run_is_a_failure_not_a_skip(self):
+        r = drill.Report(["a", "b"])
+        r.ok("a")
+        self.assertEqual(r.finish("the session ended"), ["ok a", "FAIL b: not run, the session ended"])
+
+    def test_the_first_failure_stands(self):
+        r = drill.Report(["a"])
+        r.fail("a", "first"); r.ok("a")
+        self.assertEqual(r.finish(), ["FAIL a: first"])
+
+    def test_an_unknown_feature_is_a_bug_in_the_drill(self):
+        with self.assertRaises(KeyError): drill.Report(["a"]).ok("b")
+
+    def test_the_drill_reports_the_five_features_of_the_story(self):
+        self.assertEqual(drill.FEATURES, ["release", "attach_pdf", "agent_strip", "hub_projects", "thoughts_popout", "reveal"])
+
+    def test_a_reason_is_one_line(self):
+        r = drill.Report(["a"]); r.fail("a", "two\nlines")
+        self.assertEqual(r.finish(), ["FAIL a: two lines"])
+
+
+class FileManagerRecord(unittest.TestCase):
+    """d10_logic: what the stand-in file manager records, and what the drill reads from it"""
+
+    def test_show_items_is_recorded_with_its_uris(self):
+        line = filemanager.record("ShowItems", ["file:///tmp/a%20b/plan.md"], "")
+        self.assertEqual(json.loads(line), {"method": "ShowItems", "uris": ["file:///tmp/a%20b/plan.md"], "startup_id": ""})
+
+    def test_the_drill_reads_the_paths_it_was_asked_to_show(self):
+        log = "\n".join([filemanager.record("ShowItems", ["file:///tmp/a%20b/plan.md", "https://example.invalid/x"], ""),
+                         filemanager.record("ShowFolders", ["file:///tmp"], ""), "not json"])
+        self.assertEqual(filemanager.shown(log), ["/tmp/a b/plan.md"])
+        self.assertEqual(filemanager.opened(log), [])
+
+    def test_a_uri_on_another_host_is_not_a_local_path(self):
+        self.assertIsNone(filemanager.uri_path("file://other-host/tmp/x"))
+        self.assertEqual(filemanager.uri_path("file://localhost/tmp/x"), "/tmp/x")
+
+    def test_anything_opened_is_reported(self):
+        log = filemanager.record("xdg-open", ["/tmp/plan.md"], "") + "\n" + filemanager.record("ShowItems", ["file:///tmp/plan.md"], "")
+        self.assertEqual(filemanager.opened(log), ["xdg-open /tmp/plan.md"])
+
+    def test_the_stand_in_owns_the_name_the_app_calls(self):
+        self.assertEqual(filemanager.NAME, "org.freedesktop.FileManager1")
+        self.assertEqual(filemanager.PATH, "/org/freedesktop/FileManager1")
+        self.assertIn('<method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/>', filemanager.XML)
+
+    def test_the_stand_in_xdg_open_records_and_opens_nothing(self):
+        with tempfile.TemporaryDirectory() as t:
+            log = os.path.join(t, "fm.log")
+            got = run([os.path.join(BIN, "xdg-open"), "/tmp/plan.md"], {"TERMINAL_FM_LOG": log})
+            self.assertEqual(got.returncode, 0)
+            self.assertEqual(filemanager.opened(read(log)), ["xdg-open /tmp/plan.md"])
+
+
+class StandIns(unittest.TestCase):
+    """the stand-in claude and the stand-in hub"""
+
+    def test_the_stand_in_claude_sends_the_hook_events_and_writes_an_edit(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = os.path.realpath(t)   # the working folder as the process sees it (macOS's /var is /private/var)
+            home, hub = os.path.join(t, "home"), os.path.join(t, "home", "hub")
+            drill.make_hub(home)
+            events = os.path.join(t, "events")
+            rec = os.path.join(t, "hook"); write(rec, f"#!/bin/sh\ncat >> {events}; echo >> {events}\n"); os.chmod(rec, 0o755)
+            os.makedirs(os.path.join(hub, ".claude"))
+            hooks = {e: [{"matcher": "", "hooks": [{"type": "command", "command": '"${ADE_HOOK_BIN:-true}"', "timeout": 5}]}]
+                     for e in ("SessionStart", "UserPromptSubmit", "Stop")}
+            write(os.path.join(hub, ".claude", "settings.local.json"), json.dumps({"hooks": hooks}))
+            got = run([os.path.join(BIN, "claude"), "--once"], {"HOME": home, "ADE_HOOK_BIN": rec, "CLAUDE_CONFIG_DIR": ""}, cwd=hub)
+            self.assertEqual(got.returncode, 0, got.stderr)
+            self.assertIn("stand-in claude", got.stdout)
+            sent = [json.loads(l) for l in read(events).split("\n") if l.strip()]
+            self.assertEqual([e["hook_event_name"] for e in sent], ["SessionStart", "UserPromptSubmit"])
+            sid = sent[0]["session_id"]
+            self.assertTrue(all(e["cwd"] == hub and e["session_id"] == sid for e in sent))
+            tr = os.path.join(home, ".claude", "projects", hub.replace("/", "-").replace(".", "-"), sid + ".jsonl")
+            self.assertEqual(sent[0]["transcript_path"], tr)
+            rows = [json.loads(l) for l in read(tr).splitlines()]
+            use = [c for r in rows if r.get("type") == "assistant" for c in r["message"]["content"] if c.get("type") == "tool_use"]
+            res = [c for r in rows if r.get("type") == "user" and isinstance(r["message"]["content"], list)
+                   for c in r["message"]["content"] if c.get("type") == "tool_result"]
+            self.assertEqual(use[0]["name"], "Edit")
+            self.assertEqual(use[0]["input"]["file_path"], os.path.join(home, "repos", "api", "README.md"))
+            self.assertEqual(res[0]["tool_use_id"], use[0]["id"])
+            self.assertIn("edited by the stand-in claude", read(os.path.join(home, "repos", "api", "README.md")))
+
+    def test_the_stand_in_hub_names_its_projects_checkouts(self):
+        with tempfile.TemporaryDirectory() as t:
+            hub = drill.make_hub(t)
+            self.assertTrue(os.path.isfile(os.path.join(hub, "ACCESS.md")))
+            for p in drill.PROJECTS:
+                access = read(os.path.join(hub, "projects", p, "ACCESS.md"))
+                self.assertRegex(access, r"(?ms)^## Code\n\n\| Repo \| Checkout \|\n\|[-| ]+\|\n\| " + p + r" \| `~/repos/" + p + "` \\|")
+                self.assertTrue(os.path.isdir(os.path.join(t, "repos", p, ".git")))
+            self.assertTrue(os.path.isdir(os.path.join(hub, ".git")))
+            self.assertTrue(os.path.isfile(os.path.join(hub, "notes", "plan.md")))
+
+    def test_the_stand_in_default_app_is_registered_for_what_the_app_could_open(self):
+        with tempfile.TemporaryDirectory() as t:
+            recorder = os.path.join(ROOT, "drills", "terminal", "bin", "xdg-open")
+            desktop = drill.default_app(t, recorder)
+            entry = read(desktop)
+            self.assertEqual(desktop, os.path.join(t, ".local", "share", "applications", drill.DEFAULT_APP))
+            self.assertIn("[Desktop Entry]\n", entry)
+            self.assertIn(f"Exec={recorder} %u\n", entry)
+            self.assertIn("Type=Application\n", entry)
+            listed = read(os.path.join(t, ".config", "mimeapps.list"))
+            self.assertTrue(listed.startswith("[Default Applications]\n"))
+            for mime in ("text/plain", "text/markdown", "inode/directory", "application/pdf", "x-scheme-handler/file"):
+                self.assertIn(f"{mime}={drill.DEFAULT_APP}\n", listed)
+
+    def test_the_xdg_open_stand_in_ignores_the_appimage_python_variables(self):
+        with tempfile.TemporaryDirectory() as t:
+            log = os.path.join(t, "fm.log")
+            env = {"TERMINAL_FM_LOG": log, "PYTHONHOME": os.path.join(t, "nowhere"), "PYTHONPATH": t}
+            r = run([os.path.join(ROOT, "drills", "terminal", "bin", "xdg-open"), "file:///tmp/x"], env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(filemanager.opened(read(log)), ["xdg-open file:///tmp/x"])
+
+    def test_the_stand_in_claude_ignores_the_appimage_python_variables(self):
+        self.assertTrue(read(os.path.join(ROOT, "drills", "terminal", "bin", "claude")).startswith("#!/usr/bin/env -S python3 -I\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
