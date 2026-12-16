@@ -64,6 +64,7 @@ jobs:
           GOLDEN_OUT: ${{ runner.temp }}/golden
           RAW_TARGET: ${{ matrix.target }}
           TERMINAL_OUT: ${{ runner.temp }}/terminal
+          UPDATE_OUT: ${{ runner.temp }}/update
           # the real-bot mode (story D4): schedule and dispatch only, in better-ade/ade-drill, one job (server, ade main)
           ADE_DRILL_TELEGRAM_TOKEN: ${{ (matrix.name == 'raw-ubuntu' && matrix.target == 'server' && matrix.ade == 'main' && github.repository == 'better-ade/ade-drill') && secrets.ADE_DRILL_TELEGRAM_TOKEN || '' }}
           ADE_DRILL_TELEGRAM_CHAT: ${{ (matrix.name == 'raw-ubuntu' && matrix.target == 'server' && matrix.ade == 'main' && github.repository == 'better-ade/ade-drill') && secrets.ADE_DRILL_TELEGRAM_CHAT || '' }}
@@ -87,6 +88,13 @@ jobs:
         with:
           name: terminal
           path: ${{ runner.temp }}/terminal
+          if-no-files-found: warn
+      - name: the update drill's screens and log
+        if: always() && matrix.name == 'update'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-${{ matrix.os }}
+          path: ${{ runner.temp }}/update
           if-no-files-found: warn
   report:
     needs: [suite, drill]

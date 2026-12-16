@@ -71,6 +71,44 @@ if not uploads(d, "always() && matrix.name == 'terminal'"): bad.append("the nigh
 print("\n".join("FAIL " + b for b in bad)) if bad else None
 sys.exit(1 if bad else 0)
 PY
+# the update drill (story D12): its parts parse and its logic passes offline; the drill itself needs the network (and on
+# Linux sudo for the .deb), and CI runs it on Ubuntu and macOS on every pull request and nightly
+for f in drills/update/*.py drills/update.sh; do
+  case "$f" in *.py) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" ;; *) bash -n "$f" ;; esac || { echo "FAIL syntax $f"; rc=1; }
+done
+python3 tests/test_update.py 2>&1 | tail -4 | grep -q '^OK' || { echo "FAIL tests/test_update.py"; python3 tests/test_update.py 2>&1 | tail -20; rc=1; }
+# update_in_nightly: the matrix lists the drill on ubuntu-latest and macos-latest, ci.yml runs it on every pull request
+# on both, and ci.yml and the nightly upload its screens and log as update-<os> even when it fails
+python3 - <<'PY' || rc=1
+import json, re, sys
+bad = []
+def job(text, name):
+    m = re.search(r"(?ms)^  %s:\n(.*?)(?=^  [\w-]+:\n|\Z)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def uploads(block, cond):
+    for step in re.split(r"(?m)^      - ", block):
+        if "upload-artifact@" in step and re.search(r"(?m)^\s+name: update-\$\{\{ matrix\.os \}\}$", step) and re.search(r"(?m)^\s+if: %s$" % re.escape(cond), step):
+            return re.search(r"(?m)^\s+path: \$\{\{ runner\.temp \}\}/update$", step) is not None
+    return False
+m = json.load(open("drills/matrix.json"))
+for os_ in ("ubuntu-latest", "macos-latest"):
+    if {"name": "update", "os": os_} not in m["drills"]: bad.append(f"the matrix has no update drill on {os_}")
+ci = open(".github/workflows/ci.yml").read(); t = job(ci, "update")
+if not t: bad.append("ci.yml has no update job")
+if re.search(r"(?m)^    if: ", t): bad.append("ci.yml's update job is limited by an if:, so it does not run on every pull request")
+if not re.search(r"(?m)^\s+os: \[ubuntu-latest, macos-latest\]$", t) or not re.search(r"(?m)^    runs-on: \$\{\{ matrix\.os \}\}$", t):
+    bad.append("ci.yml's update job does not run on both ubuntu-latest and macos-latest")
+if not re.search(r"(?m)^\s+fail-fast: false$", t): bad.append("ci.yml's update job stops one runner when the other fails")
+if "run: bash drills/update.sh" not in t or "UPDATE_OUT: ${{ runner.temp }}/update" not in t: bad.append("ci.yml's update job does not run drills/update.sh into runner.temp/update")
+if not uploads(t, "always()"): bad.append("ci.yml does not upload runner.temp/update as update-<os> even when it fails")
+mt = re.search(r"(?m)^    timeout-minutes: (\d+)$", t)
+if not mt or int(mt.group(1)) > 30: bad.append("ci.yml's update job has no timeout of at most 30 minutes")
+d = job(open(".github/workflows/nightly.yml").read(), "drill")
+if "bash drills/run.sh ${{ matrix.name }}" not in d or "UPDATE_OUT: ${{ runner.temp }}/update" not in d: bad.append("the nightly does not run the drill from the matrix with UPDATE_OUT")
+if not uploads(d, "always() && matrix.name == 'update'"): bad.append("the nightly does not upload runner.temp/update as update-<os> even when it fails")
+print("\n".join("FAIL " + b for b in bad)) if bad else None
+sys.exit(1 if bad else 0)
+PY
 python3 - <<'PY' || rc=1
 import json, os, sys
 m = json.load(open("drills/matrix.json")); bad = []

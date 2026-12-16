@@ -25,6 +25,8 @@
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop" },
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "server", "ade": "main" },
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" },
-    { "name": "terminal",   "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh" }
+    { "name": "terminal",   "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh" },
+    { "name": "update", "os": "ubuntu-latest" },
+    { "name": "update", "os": "macos-latest" }
   ]
 }
