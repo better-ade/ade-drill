@@ -1,6 +1,11 @@
-Step 5 of 7: Your tools (optional)
+ ADE set-up                                                         Step 5 of 7
+ ✓ Claude  ✓ Sign in  ✓ GitHub  ✓ Hub  › Tools  · Project  · Telegram
+
+Your tools (optional)
+
 Optional: the tools you use for this work. ade connects the ones it has a recipe
 for (you sign in yourself, here) and notes the rest by name only; Enter skips.
+
   1) clickup  ClickUp (tickets)
   2) jira     Jira (tickets)
   3) linear   Linear (tickets)
@@ -13,3 +18,5 @@ for (you sign in yourself, here) and notes the rest by name only; Enter skips.
 Which tools do you use for this work? Pick any (numbers or names, spaces between; Enter skips):
 skipped: nothing picked; ade setup offers your tools again
   · checked: no tools connected or noted yet
+
+Enter: next   Ctrl-C: stop (ade setup comes back here)

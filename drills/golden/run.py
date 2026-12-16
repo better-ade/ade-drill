@@ -88,6 +88,15 @@ class Term:
             need(time.time() < end, "waited %d s for [%s]; the screen ends with: %s" % (timeout, text, self.tail()))
             need(self.read(0.5), "the program ended before [%s]; the screen ends with: %s" % (text, self.tail()))
 
+    def until(self, texts, timeout=90):
+        """reads until one of the texts is on the screen (it stays there, for expect), the program ends or the time is
+        up: the text that came first, or None"""
+        end = time.time() + timeout
+        while True:
+            hits = [(self.buf.find(w.encode()), w) for w in texts if w.encode() in self.buf]
+            if hits: return min(hits)[1]
+            if time.time() >= end or not self.read(0.5): return None
+
     def send(self, text):
         os.write(self.fd, text.encode() + b"\n")
 
@@ -127,7 +136,23 @@ class Term:
                 time.sleep(0.1)
 
 
+class Part:
+    """a stretch of one terminal, as a screen of its own (story D11: the install's terminal goes on into the guide)"""
+
+    def __init__(self, t, start, end=None):
+        self.t, self.start, self.end = t, start, end
+
+    @property
+    def raw(self):
+        return self.t.raw[self.start:self.end]
+
+    def when(self, offset):
+        return self.t.when(self.start + offset)
+
+
 class Drill:
+    wizard = None   # the install's terminal from ade's set-up wizard on (A60, story D11): the guide goes on there
+
     def __init__(self):
         need(TARGET in ("macos", "linux", "computer"), "GOLDEN_TARGET is macos, linux or computer")
         inside = os.path.isfile("/etc/ade-computer") and os.environ.get("GOLDEN_INSIDE") == "1"
@@ -140,7 +165,7 @@ class Drill:
         self.state = os.path.join(w, "claude"); self.tg = os.path.join(w, "telegram")
         for d in (self.home, self.bin, self.tools, self.state, self.tg, os.path.join(w, "gh-config")):
             os.makedirs(d, exist_ok=True)
-        self.shown = []   # (screen name, Term or text, from, to): what the person saw, in order
+        self.shown = []   # (screen name, Term or a Part of one): what the person saw, in order
         # tmux's sockets: a short path of their own (a socket's path has a length limit the temp folder can exceed)
         self.tmux = tempfile.mkdtemp(prefix="adg.", dir="/tmp")
         for n in ("gh", "curl", "systemctl", "loginctl", "bun"): os.symlink(os.path.join(FAKES, n), os.path.join(self.bin, n))
@@ -264,10 +289,14 @@ class Drill:
             t = self.term(["bash", "-c", "curl -fsSL %s | bash" % url], self.home, "install")
             # node from nodejs.org, as a person says yes (A53). Asked on Linux only (macOS gets node from Homebrew), so
             # answered when it comes, never waited for
-            end = time.time() + 120
-            while b"Install node now?" not in t.buf and time.time() < end and t.read(0.5): pass
-            if b"Install node now?" in t.buf: t.answer("y")
-            rc = t.wait(180); need(rc == 0, "the installer ended with exit %d: %s" % (rc, t.tail()))
+            got = t.until(("Install node now?", screens.WIZARD), 180)
+            if got == "Install node now?": t.expect(got, 1); t.answer("y"); got = t.until((screens.WIZARD,), 180)
+            if got:   # A60: at a terminal install.sh goes on into the set-up wizard; the guide goes on in this terminal
+                at = t.raw.find(screens.PAGE); at = at if at >= 0 else len(t.raw)
+                self.shown[-1] = ("install", Part(t, 0, at)); self.wizard = Part(t, at)
+                t.buf = t.buf[max(t.buf.find(screens.PAGE), 0):]   # the guide's answers look from the wizard's first page on
+            else:
+                rc = t.wait(180); need(rc == 0, "the installer ended with exit %d: %s" % (rc, t.tail()))
             how = "the release, as curl ... | bash installs it"
         v = self.run(["ade", "version"]).strip()
         need(re.fullmatch(r"ade [0-9]+\.[0-9]+\.[0-9]+", v), "ade version says [%s]" % v)
@@ -277,20 +306,26 @@ class Drill:
         """ade setup on a terminal, the person answering from answers/guide.txt. A line is "<wait for this text><TAB>
         <what to type>" (more tabs: more to do, in order; a line that starts with "?" is a question only some machines ask,
         answered whenever it comes); @enter is the Enter key, @hub and @token the hub's name and the
-        stand-in bot token, and the other @ words are what the person does away from that terminal (see act)."""
-        t = self.term(["ade", "setup"], self.home, "guide"); self.second = None
+        stand-in bot token, and the other @ words are what the person does away from that terminal (see act).
+        ade's set-up wizard (A60, story D11) ends each screen with its Enter line: Enter, each time it comes. When the
+        install's terminal went on into the wizard, the guide goes on there (the person never types ade setup)."""
+        if self.wizard: t = self.wizard.t; self.shown.append(("guide", self.wizard))
+        else: t = self.term(["ade", "setup"], self.home, "guide")
+        self.second = None
         rows = [r.rstrip("\n").split("\t") for r in open(os.path.join(HERE, "answers", "guide.txt")) if r.strip() and not r.startswith("#")]
         maybe = {r[0][1:]: r[1:] for r in rows if r[0].startswith("?")}   # asked on some machines only
         for want, *does in (r for r in rows if not r[0].startswith("?")):
             while True:
-                got = t.expect(want, also=tuple(maybe))
+                got = t.expect(want, also=tuple(maybe) + (screens.WIZARD,))
                 if got == want: break
+                if got == screens.WIZARD: t.send(""); continue   # only once it shows: keys typed before are dropped
                 for do in maybe.pop(got): t.answer({"@enter": ""}.get(do, do))
             for do in does:
                 if do in ("@second-terminal", "@message-the-bot", "@lock"): self.act(do)
                 else: t.answer({"@token": TOKEN, "@hub": HUB, "@enter": ""}.get(do, do))
+        while t.until((screens.WIZARD,), 120): t.expect(screens.WIZARD, 1); t.send("")   # the wizard's last screens
         rc = t.wait(120)
-        need(rc == 0, "ade setup ended with exit %d: %s" % (rc, t.tail()))
+        need(rc == 0, "%s ended with exit %d: %s" % ("the install" if self.wizard else "ade setup", rc, t.tail()))
         self.second.wait(30)   # ade closed the second terminal's session for the bot's test
         self.hub = os.path.join(self.home, "hubs", HUB)
         need(os.path.isfile(os.path.join(self.hub, "hub.conf")), "there is no hub at ~/hubs/" + HUB)
@@ -444,9 +479,12 @@ class Drill:
         subs += [("/private" + self.work, "<drill>"), (self.work, "<drill>"), (self.env["ADE_TMUX_SOCKET"], "ade-golden"), (self.tmux, "<tmux>")]
         got = []
         for name, t in self.shown:
-            text = screens.plain(t.raw)
+            raw = t.raw; text = screens.plain(raw)
             if name != "guide":
-                got.append((name, t.raw, text, t.marks[-1][0] - t.marks[0][0])); continue
+                got.append((name, raw, text, t.when(len(raw)) - t.when(0))); continue
+            if screens.PAGE in raw:   # ade's set-up wizard (A60): a screen per page, as the person sees it
+                for n, a, b in screens.wizard_parts(raw): got.append((n, raw[a:b], screens.plain(raw[a:b]), t.when(b) - t.when(a)))
+                continue
             parts = screens.split_guide(text); cuts = []
             for n, body in parts:   # when each part began, from the same words in the raw screen
                 m = re.match(r"guide-(\d)-", n); at = 0

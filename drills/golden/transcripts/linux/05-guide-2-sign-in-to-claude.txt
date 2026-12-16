@@ -1,8 +1,13 @@
-Step 2 of 7: Sign in to Claude
+ ADE set-up                                                         Step 2 of 7
+ ✓ Claude  › Sign in  · GitHub  · Hub  · Tools  · Project  · Telegram
+
+Sign in to Claude
+
 Claude Code works with your Claude account or with an API key. The account
 sign-in is Claude Code's own, in your browser; ade stores nothing.
 Never paste a key into a chat; a current hub stops it and tells you
 where it goes.
+
 › 1) account  your Claude account (Pro, Max, Team or Enterprise)
   2) key      an API key, which you will be asked for at step 4
   ↑/↓ to move, Enter to pick; or type a number or a name
@@ -13,3 +18,5 @@ Opening your browser to sign in (stand-in: no browser, no account)...
 Login successful.
 
   ✓ checked: signed in to Claude (account)
+
+Enter: next   Ctrl-C: stop (ade setup comes back here)
