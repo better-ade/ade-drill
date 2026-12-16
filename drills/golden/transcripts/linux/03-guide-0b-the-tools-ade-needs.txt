@@ -1,0 +1,23 @@
+ ADE set-up                                                       Before step 1
+ · Claude  · Sign in  · GitHub  · Hub  · Tools  · Project  · Telegram
+
+The tools ADE needs
+
+missing tools ade needs: node
+node 24.22.3: ade downloads node-v24.22.3-linux-x64.tar.gz (about 55 MB) from nodejs.org,
+checks its pinned sha256 and puts it in ~/.local/node. apt is not used, and no script is run.
+Install node now? [y/N] yes
+downloading node 24.22.3 from nodejs.org
+ade adds one line to ~/.bashrc, so a new terminal finds this node first:
+  export PATH="$HOME/.local/node/bin:$PATH"   # added by ade: node
+installed: node 24.22.3 in ~/.local/node
+Open a new terminal, and restart ade ui if it is running, so they find this node.
+The viewer extras (ade files and ade view work without them): yazi bat glow poppler chafa code
+  ade files uses yazi only with ADE_FILES=yazi: yazi is neither read-only nor held to the hub and its projects: it can delete, rename, move and run commands, and walks anywhere without asking.
+yazi: not in apt; get it from https://github.com/sxyazi/yazi/releases (ade works without it)
+glow: not in apt; get it from https://github.com/charmbracelet/glow/releases (ade works without it)
+code: Visual Studio Code is not in apt; get it from https://code.visualstudio.com/download (ade adds no repository; ade works without it)
+Install bat poppler-utils chafa now? This runs: sudo apt-get update && sudo apt-get install -y bat poppler-utils chafa [y/N] no
+nothing installed (later: ade setup --tools)
+
+Enter: next   Ctrl-C: stop (ade setup comes back here)

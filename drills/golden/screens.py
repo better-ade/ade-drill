@@ -9,6 +9,11 @@ import difflib, os, re
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>()][0-9A-Za-z]?")
 STEP = re.compile(r"^Step (\d+) of (\d+): (.+)$", re.M)
+# ade's set-up wizard (ade-cli A60, story D11): each screen starts with a new line per row of the window, then PAGE (the
+# cursor home, the screen cleared; never ESC[2J), then its title bar; it ends with the WIZARD line and waits for Enter
+PAGE = b"\x1b[H\x1b[J"
+WIZARD = "Ctrl-C: stop (ade setup comes back here)"
+BAR = re.compile(r"^ ADE set-up {2,}(\S.*?) *$")   # "ADE set-up" on the left, where you are on the right
 
 
 def plain(raw):
@@ -34,6 +39,9 @@ def clean(text, subs):
         if SPIN.match(l):   # a spinner starts on a line of its own: that blank line goes with its frames
             if not spun and lines and lines[-1] == "": lines.pop()
             spun = True; continue
+        if BAR.match(l):    # a wizard screen: the new lines that cleared the window are one blank line, however tall it is
+            while lines and lines[-1] == "": lines.pop()
+            if lines: lines.append("")
         spun = False; lines.append(l)
     return "\n".join(last_frames(lines)).strip("\n") + "\n"
 
@@ -76,6 +84,30 @@ def split_guide(text):
                 parts.append(("guide-%s-%s" % (m.group(1), slug(m.group(3))), body[:cut])); parts.append(("guide-9-end", body[cut:])); continue
         parts.append(("guide-%s-%s" % (m.group(1), slug(m.group(3))), body))
     return parts
+
+
+def wizard_parts(raw):
+    """the guide as ade's set-up wizard shows it (story D11): a screen per page, named as split_guide names the steps
+    (the welcome is guide-0-start, Before step 1 guide-0b-<its title>, Done or Not finished guide-9-end); a step's
+    pages one after another are one screen. [(name, from, to)], offsets into raw: a page from its ESC[H ESC[J on, the
+    new lines that clear the window for the next one at its end; whatever comes before the first page goes with it"""
+    starts = [m.start() for m in re.finditer(re.escape(PAGE), raw)]
+    if not starts: return []
+    out = []; bounds = [0] + starts[1:] + [len(raw)]
+    for i in range(len(starts)):
+        lines = plain(raw[starts[i]:bounds[i + 1]]).split("\n"); bar = BAR.match(lines[0].rstrip()); title = ""
+        for l in lines[1:]:
+            if WIZARD in l: break
+            if l.strip() and not l.startswith(" "): title = l.strip(); break   # the step's own title (the rail starts with a space)
+        where = bar.group(1) if bar else ""; step = re.fullmatch(r"Step (\d+) of \d+", where)
+        if where == "Welcome": name = "guide-0-start"
+        elif where in ("Done", "Not finished"): name = "guide-9-end"
+        elif step: name = "guide-%s%s" % (step.group(1), "-" + slug(title) if title else "")
+        elif bar: name = "guide-0b-" + slug(title or where)
+        else: name = out[-1][0] if out else "guide-0-start"   # not a wizard page: it goes on with the one before
+        if out and out[-1][0] == name: out[-1][2] = bounds[i + 1]
+        else: out.append([name, bounds[i], bounds[i + 1]])
+    return [tuple(p) for p in out]
 
 
 def compare(out_dir, golden_dir, update):
@@ -128,7 +160,7 @@ def questions_of(text):
         m = re.search(r"^(Pick any .*|Name for your hub .*|Who this hub works for .*|Owner \(.*|.*\(hidden[^)]*\)):", s)
         if m: out.append((m.group(1), "", "hidden text" if "hidden" in s else "text")); continue
         if s.startswith("Press Enter"): out.append((s.rstrip(": "), "", "Enter"))
-    return out
+    return out   # a wizard screen's last line (Enter: ...   Ctrl-C: stop ...) ends a screen: it is no question (D11)
 
 
 def report(target, version, steps, screens, jargon, results):

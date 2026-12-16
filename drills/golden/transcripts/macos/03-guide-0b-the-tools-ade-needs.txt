@@ -1,0 +1,12 @@
+ ADE set-up                                                       Before step 1
+ · Claude  · Sign in  · GitHub  · Hub  · Tools  · Project  · Telegram
+
+The tools ADE needs
+
+missing tools ade needs: node
+Homebrew is not installed (https://brew.sh), so ade cannot install: node
+The viewer extras (ade files and ade view work without them): yazi bat glow poppler chafa code
+  ade files uses yazi only with ADE_FILES=yazi: yazi is neither read-only nor held to the hub and its projects: it can delete, rename, move and run commands, and walks anywhere without asking.
+Homebrew is not installed (https://brew.sh), so ade cannot install: yazi bat glow poppler chafa code
+
+Enter: next   Ctrl-C: stop (ade setup comes back here)
