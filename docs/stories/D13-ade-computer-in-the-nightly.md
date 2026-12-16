@@ -1,6 +1,6 @@
 # D13: ADE Computer in the nightly
 
-Status: **Approved 2026-12-16** (owner: "more test for ade-computer"). Risk: **low** (the nightly matrix and a new drill
+Status: **Done 2026-12-16** (approved 2026-12-16; owner: "more test for ade-computer"). Risk: **low** (the nightly matrix and a new drill
 in CI; public images, no account, no secret, no sign-in).
 Verification command: `bash tests/run.sh`.
 
@@ -60,3 +60,16 @@ Pull request #22 (https://github.com/better-ade/ade-drill/pull/22), commit e0bb0
   start screen ("Enter: start   Ctrl-C: stop (ade setup comes back here)"). Either the drill had no answer for it, or
   the install did not end within 180 s. These drills are not part of D13. Main's nightly fails them too (run
   49712418749), and story D11's branch is the one that changes them.
+
+## Verification (reviewer, 2026-12-16)
+Run by the reviewer on 22a57d6: `bash tests/run.sh` printed `ok` and exited 0 (the fakes, no Docker).
+- Criteria 1 to 6 each have a named test (computer_suite_nightly in tests/run.sh; the others in
+  tests/test_computer_update.py), and each fails when the code is broken: the cases break the hub, the image's health,
+  the doctor, a start, a step inside and a `volume rm`, and a SIGTERM, and expect a FAIL line each time.
+- Criterion 3 reads "ade doctor passes" as: exit 0, `hub memory link` OK, and no check worse than in the old
+  computer. This is a fair reading.
+- Criterion 5: the drill removes only the container, volume and network of its own name, and only when it made them. A
+  computer of that name already there is never touched (tested).
+- Criterion 7: run 49749443342, jobs `suite ade-computer (ubuntu-24.04, image tests)` (0 skipped in every file) and
+  `computer update` both passed. The 7 golden and raw-Ubuntu failures belong to D11. ci.yml gives no secret to the new
+  jobs.
