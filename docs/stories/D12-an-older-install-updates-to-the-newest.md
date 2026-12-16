@@ -39,5 +39,16 @@ list was misread), never a pass.
    `tests/run.sh` checks both.
 8. Evidence, not a test: this branch's CI `update` jobs, Ubuntu and macOS, pass (link the run).
 
+## Evidence
+- CI run 49766461395 on PR #23, commit b960658: https://github.com/better-ade/ade-drill/actions/runs/49766461395
+  - `update (ubuntu-latest, ...)`: success, every feature `ok` and `ok` last (ade-cli 0.2.23 -> 0.2.24, Better
+    Terminal 0.42.0 -> 0.43.0 as the .deb):
+    https://github.com/better-ade/ade-drill/actions/runs/49766461395/job/153314032826 (artifact `update-ubuntu-latest`)
+  - `update (macos-latest, ...)`: success, every feature `ok` and `ok` last (`Better Terminal.old.app` is 0.42.0):
+    https://github.com/better-ade/ade-drill/actions/runs/49766461395/job/153314032918 (artifact `update-macos-latest`)
+- The builder's local run on macOS (an empty environment, HOME, TMPDIR and ADE_PREFIX in a scratch folder, no claude on
+  PATH), 2026-12-16: the same nine `ok` lines and `ok`.
+- The verification command is the reviewer's to run and record.
+
 ## Not in this story
 The hub's own update from its template (gap G8 stays `pending`); auto-update (A12); ADE Computer (D13).
