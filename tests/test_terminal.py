@@ -1,11 +1,12 @@
 """Tests of the terminal drill (story D10): the pin, the checksum, the step report, the stand-in file manager's record,
 the stand-in claude and the stand-in hub. Offline: no app, no Xvfb, no WebDriver and no network. The drill itself
 (drills/terminal.sh) runs in CI on every pull request and nightly."""
-import json, os, platform, re, subprocess, sys, tempfile, unittest
+import http.server, json, os, platform, re, shutil, subprocess, sys, tempfile, threading, time, types, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "drills", "terminal"))
 import drill  # noqa: E402
+import drive  # noqa: E402
 import filemanager  # noqa: E402
 
 SH = os.path.join(ROOT, "drills", "terminal.sh")
@@ -335,6 +336,184 @@ class StandIns(unittest.TestCase):
 
     def test_the_stand_in_claude_ignores_the_appimage_python_variables(self):
         self.assertTrue(read(os.path.join(ROOT, "drills", "terminal", "bin", "claude")).startswith("#!/usr/bin/env -S python3 -I\n"))
+
+
+# -- story D14: the terminal drill restarts once when tauri-driver loses the app ---------------------------------------
+
+LOST = "no answer from tauri-driver: Remote end closed connection without response"
+DROP = "[tauri-driver] Error serving connection: Connection reset by peer (os error 104)"
+
+
+def stand_in_server(answer):
+    """a local HTTP server in a thread, where tauri-driver would be: answer(handler) answers each request, or does not"""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0)); answer(self)
+        do_GET = do_DELETE = do_POST
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def closes(h):
+    h.close_connection = True   # no status line, no headers: the connection just ends
+
+
+def silent(h):
+    time.sleep(3)   # longer than the request waits
+
+
+def w3c_error(h):
+    body = json.dumps({"value": {"error": "no such element", "message": "Welcome's Not now is not there", "stacktrace": ""}}).encode()
+    h.send_response(404); h.send_header("Content-Type", "application/json; charset=utf-8")
+    h.send_header("Content-Length", str(len(body))); h.end_headers(); h.wfile.write(body)
+
+
+class FakeWD:
+    def __init__(self): self.sent = []
+    def keys(self, *chord): self.sent.append(chord)
+
+
+class FakeTauriDriver(drive.Session):
+    """a fake tauri-driver and the session it opens: no app, no WebDriver. What it logs on a lost connection is the
+    drill's own (drive.Session.state): processes.log's last lines and which of the app and WebKitWebDriver run."""
+
+    def __init__(self, t, log, n):
+        super().__init__({}, {}, open(os.path.join(t, "processes.log"), "a"), os.path.join(t, "squashfs-root", "AppRun"), log, 99)
+        self.n, self.opened, self.closed = n, False, False
+
+    def open(self):
+        self.opened = True; self.log(f"fake tauri-driver {self.n} started"); self.wd = FakeWD(); return self.wd
+
+    def close(self):
+        self.closed = True; self.log(f"fake tauri-driver {self.n} stopped"); self.logs.close()
+
+
+class FakeDrive:
+    """a fake Drive: start() raises the next of starts (None: it passes); a feature raises what fails gives it"""
+
+    def __init__(self, starts, fails=None):
+        self.starts, self.fails, self.calls, self.wd = list(starts), dict(fails or {}), [], None
+
+    def start(self):
+        self.calls.append("start"); e = self.starts.pop(0)
+        if e: raise e
+
+    def shot(self, what): self.calls.append("shot " + what)
+
+    def __getattr__(self, name):
+        if name not in drill.FEATURES[1:]: raise AttributeError(name)
+        def feature():
+            self.calls.append(name)
+            if name in self.fails: raise self.fails[name]
+            return "fine"
+        return feature
+
+
+class LostConnection(unittest.TestCase):
+    """story D14: no answer from tauri-driver is WDGone; only a drop during the start restarts, and only once"""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.t, True)
+        write(os.path.join(self.t, "processes.log"), "[tauri-driver] listening\n" + DROP + "\n")
+
+    def drill_run(self, starts, fails=None):
+        """the drill after its setup (drive.run, then drive.finish), on fake tauri-drivers and a fake Drive"""
+        out, sessions = [], []
+        log = lambda msg, report=False: out.append(msg if report else "  " + msg)
+        report, d = drill.Report(drill.FEATURES), FakeDrive(starts, fails)
+        def new_session():
+            sessions.append(FakeTauriDriver(self.t, log, len(sessions) + 1)); return sessions[-1]
+        def prepare():
+            report.ok("release", "a stand-in release"); return new_session, d
+        why, said = drive.run(prepare, report, log)
+        return types.SimpleNamespace(rc=drive.finish(log, report, why, said), out=out, drive=d, sessions=sessions)
+
+    def report(self, got):
+        return got.out[got.out.index("  report:") + 1:]
+
+    def test_lost_connection_is_its_own_error(self):
+        self.assertTrue(issubclass(drive.WDGone, drive.WDError))
+        for answer, timeout in ((closes, 10), (silent, 0.5)):
+            srv = stand_in_server(answer)
+            try:
+                with self.assertRaises(drive.WDGone, msg=answer.__name__) as got:
+                    drive.WD(srv.server_port).req("POST", "/session/s1/element/e1/click", {}, timeout)
+                self.assertTrue(str(got.exception).startswith("no answer from tauri-driver: "), got.exception)
+                if answer is closes: self.assertEqual(str(got.exception), LOST)
+            finally:
+                srv.shutdown(); srv.server_close()
+        with self.assertRaises(drive.WDGone):   # no server at all
+            drive.WD(drive.free_port()).req("GET", "/status", timeout=5)
+        srv = stand_in_server(w3c_error)
+        try:
+            with self.assertRaises(drive.WDError) as got:
+                drive.WD(srv.server_port).req("POST", "/session/s1/element/e1/click", {})
+            self.assertNotIsInstance(got.exception, drive.WDGone)
+            self.assertEqual(str(got.exception), "no such element: Welcome's Not now is not there")
+        finally:
+            srv.shutdown(); srv.server_close()
+
+    def test_start_restarts_once(self):
+        got = self.drill_run([drive.WDGone(LOST), None])
+        self.assertEqual([(s.opened, s.closed) for s in got.sessions], [(True, True), (True, True)], "tauri-driver started twice")
+        self.assertLess(got.out.index("  fake tauri-driver 1 stopped"), got.out.index("  fake tauri-driver 2 started"))
+        self.assertEqual(got.drive.calls[:2], ["start", "start"])
+        self.assertEqual(sorted(got.drive.calls[2:]), sorted(drill.FEATURES[1:]), "every feature once")
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [f"ok {f}: fine" for f in drill.FEATURES[1:]] + ["ok"])
+        self.assertEqual(got.rc, 0)
+
+    def test_restart_is_said(self):
+        sleep, root = shutil.which("sleep"), os.path.join(self.t, "squashfs-root")
+        app = subprocess.Popen([os.path.join(root, "usr", "bin", "better-terminal"), "30"], executable=sleep)
+        wkd = subprocess.Popen(["/usr/bin/WebKitWebDriver", "30"], executable=sleep)
+        for p in (app, wkd): self.addCleanup(p.wait); self.addCleanup(p.kill)
+        got = self.drill_run([drive.WDGone(LOST), None])
+        said = f"restarted once: tauri-driver lost the connection at the start ({LOST})"
+        self.assertEqual([l for l in got.out if l.startswith("restarted once")], [said])
+        self.assertEqual(got.out[got.out.index("  report:") - 1], said, "the line comes just before the report")
+        self.assertEqual(got.out[-1], "ok")
+        restart = got.out.index("  fake tauri-driver 2 started")
+        before = got.out[:restart]
+        self.assertIn(f"  tauri-driver lost the connection at the start: {LOST}", before)
+        self.assertIn("  the last 2 lines of processes.log:", before)
+        self.assertIn("    " + DROP, before)
+        self.assertIn(f"  the app: running (pid {app.pid})", before)
+        self.assertTrue(any(l.startswith("  WebKitWebDriver: running (pid ") and str(wkd.pid) in l for l in before), before)
+
+    def test_second_drop_fails(self):
+        again = "no answer from tauri-driver: [Errno 104] Connection reset by peer"
+        got = self.drill_run([drive.WDGone(LOST), drive.WDGone(again), None])
+        self.assertEqual(len(got.sessions), 2, "no third start")
+        self.assertTrue(all(s.closed for s in got.sessions))
+        self.assertEqual(got.drive.calls, ["start", "start"])
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [
+            f"FAIL {f}: not run, tauri-driver lost the connection at the start twice ({again})" for f in drill.FEATURES[1:]])
+        self.assertNotIn("ok", got.out)
+        self.assertEqual(got.rc, 1)
+        self.assertEqual(got.out.count("  the app: not running"), 2, "each drop is in the log")
+
+    def test_only_a_drop_at_the_start_restarts(self):
+        answer = drive.WDError("no such element: Welcome's Not now is not there")
+        ran_out = drive.Stop("the first terminal to show (waited 90s)")
+        for starts, fails, why in (([answer], {}, f"the drill hit WDError: {answer}"), ([ran_out], {}, str(ran_out))):
+            got = self.drill_run(starts, fails)
+            self.assertEqual(len(got.sessions), 1, why)
+            self.assertEqual(got.drive.calls, ["start"])
+            self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [f"FAIL {f}: not run, {why}" for f in drill.FEATURES[1:]])
+            self.assertFalse([l for l in got.out if "restart" in l], why)
+            self.assertEqual(got.rc, 1)
+        got = self.drill_run([None], {"attach_pdf": drive.WDGone(LOST)})   # a drop during a feature
+        self.assertEqual(len(got.sessions), 1)
+        self.assertEqual(got.drive.calls.count("start"), 1)
+        self.assertEqual(sorted(c for c in got.drive.calls[1:] if not c.startswith("shot")), sorted(drill.FEATURES[1:]))
+        self.assertIn("shot FAIL-attach_pdf", got.drive.calls)
+        self.assertEqual(got.sessions[0].wd.sent, [("",)], "Escape after the failed feature")
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [
+            f"FAIL {f}: {LOST}" if f == "attach_pdf" else f"ok {f}: fine" for f in drill.FEATURES[1:]])
+        self.assertFalse([l for l in got.out if "restart" in l])
+        self.assertEqual(got.rc, 1)
 
 
 if __name__ == "__main__":
