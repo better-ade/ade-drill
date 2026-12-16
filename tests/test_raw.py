@@ -149,6 +149,29 @@ class Prompts(unittest.TestCase):
             if t: t.close()
             shutil.rmtree(d)
 
+    def test_raw_wizard_answer(self):
+        # story D11: ade 0.2.24's set-up wizard (A60) ends each screen with this line and waits for Enter. The raw drill's
+        # answers give it Enter wherever it comes: at install (install.sh goes on into the wizard) and in the guide, once
+        # per screen, however many screens (the same line on each is not a question asked again and again)
+        rules = flow.parse_rules(open(os.path.join(R, "answers.txt")).read())
+        for what in ("start", "next"):
+            self.assertEqual(flow.answer_for("Enter: %s   Ctrl-C: stop (ade setup comes back here)" % what, "", rules), ["@enter"])
+        run = raw_run()
+        for screen in ("install", "guide"):
+            d = tempfile.mkdtemp(); t = None
+            try:
+                ask, got = os.path.join(d, "ask.json"), os.path.join(d, "got.json")
+                with open(ask, "w") as f: json.dump([["wizard", "start"], ["key", "Install node now? [y/N]"]] + [["wizard", "next"]] * 4, f)
+                env = {"PATH": os.environ["PATH"], "HOME": d, "TERM": "xterm-256color", "LANG": "C.UTF-8", "FAKE_ASK": ask, "FAKE_GOT": got}
+                t = run.g.Term([sys.executable, os.path.join(ROOT, "tests", "fakes", "ask.py")], d, env)
+                r = run.Raw.__new__(run.Raw); r.rules = rules; r.prompts = []
+                self.assertEqual(r.converse(t, screen, 60), 0)
+                with open(got) as f: self.assertEqual(json.load(f), ["\n", "y", "\n", "\n", "\n", "\n", ""], screen)
+                self.assertEqual([p["answer"] for p in r.prompts], ["Enter", "y", "Enter", "Enter", "Enter", "Enter"], screen)
+            finally:
+                if t: t.close()
+                shutil.rmtree(d)
+
     def test_prompts_after_the_bot_token_are_findings(self):
         p = [{"question": "Install git now?"}, {"question": "Bot token (hidden; Enter skips):"},
              {"question": "Press Enter when done (or type later):"}, {"question": "/telegram:access pair <code> (typed in the second terminal)"}]

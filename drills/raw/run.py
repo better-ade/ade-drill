@@ -122,7 +122,8 @@ class Raw(g.Drill):
             acts = flow.answer_for(q, text, self.rules)
             if acts is None:
                 need(idle < 60, "a question the drill has no answer for, at %s: [%s]" % (screen, q)); continue
-            asked[q] = asked.get(q, 0) + 1; need(asked[q] <= 3, "asked again and again at %s: [%s]" % (screen, q))
+            if screens.WIZARD not in q:   # a wizard screen's Enter line (D11) comes once per screen: no question asked again
+                asked[q] = asked.get(q, 0) + 1; need(asked[q] <= 3, "asked again and again at %s: [%s]" % (screen, q))
             shown = " then ".join({"@token": "<the bot token, hidden>", "@enter": "Enter", "@hub": g.HUB}.get(a, a) for a in acts)
             self.prompts.append({"screen": screen, "question": q, "answer": shown})
             start = len(t.raw)   # the screen from this answer on: answer() may already read the next question

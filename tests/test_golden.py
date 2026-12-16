@@ -25,6 +25,30 @@ def picker(question, typed):
     return [l for i in range(len(typed) + 1) for l in PICK + [("%s: %s" % (question, typed[:i])).rstrip()]]
 
 
+WIZ = "Ctrl-C: stop (ade setup comes back here)"   # the end of every screen of ade's set-up wizard (A60, story D11)
+
+
+def page(bar, lines, rows=24, nl=b"\r\n"):
+    """a screen of ade's set-up wizard as it comes (wiz_page): a new line per row of the window, ESC[H ESC[J, the title
+    bar, then the lines"""
+    head = nl * rows + b"\x1b[H\x1b[J\x1b[7m " + ("%-*s%s" % (78 - len(bar), "ADE set-up", bar)).encode() + b" \x1b[0m" + nl
+    return head + b"".join(l.encode() + nl for l in lines)
+
+
+def wizard_run(rows=24, nl=b"\r\n", redraws=False):
+    """the wizard's welcome, two steps and its end, as one recording (redraws: each of the picker's frames was caught,
+    not only its last)"""
+    welcome = ["", " \x1b[36m  ███   ████   █████\x1b[0m", "", "ADE set-up guide (ade setup): 7 steps from nothing to a working hub",
+               "  [ ] 1. Claude Code            not installed", "", "\x1b[2mEnter: start   %s\x1b[0m" % WIZ]
+    one = [" \x1b[1m› Claude\x1b[0m  \x1b[2m· Sign in\x1b[0m", "", "\x1b[1mClaude Code\x1b[0m", "", "Claude Code is not installed. Install it now? [y/N] yes",
+           "⠋ Installing Claude Code  0s", "⠙ Installing Claude Code  1s", "  ✓ checked: Claude Code is installed", "", "\x1b[2mEnter: next   %s\x1b[0m" % WIZ]
+    frames = picker("How do you use Claude? [account]", "account")
+    two = [" ✓ Claude  \x1b[1m› Sign in\x1b[0m", "", "\x1b[1mSign in to Claude\x1b[0m", ""] + (frames if redraws else frames[-len(PICK) - 1:])
+    two += ["Login successful.", "", "\x1b[2mEnter: next   %s\x1b[0m" % WIZ]
+    end = [" ✓ Claude  ✓ Sign in", "", "\x1b[1mYou are set up\x1b[0m", "", "All set: your hub drill-hub is ready (~/hubs/drill-hub)."]
+    return page("Welcome", welcome, rows, nl) + page("Step 1 of 7", one, rows, nl) + page("Step 2 of 7", two, rows, nl) + page("Done", end, rows, nl)
+
+
 def ended(t, timeout=15):
     """the program's exit code, without Term.wait's race (seen with story D8, not what these tests are about): on macOS
     the terminal closes when a session leader ends, a moment before its exit status is there, and Term.wait looks once"""
@@ -74,6 +98,31 @@ class Screens(unittest.TestCase):
         text = "header\n  [ ] 1. Claude Code\nStep 1 of 6: Claude Code\na\nStep 6 of 6: Telegram (optional)\nb\n\nAll set: your hub\nnext: type ade\n"
         self.assertEqual([n for n, _ in screens.split_guide(text)], ["guide-0-start", "guide-1-claude-code", "guide-6-telegram-optional", "guide-9-end"])
         self.assertIn("All set", screens.split_guide(text)[-1][1])
+
+    def test_wizard_screens_stable(self):
+        # story D11: ade 0.2.24's wizard (A60) starts each screen with a new line per row of the window, then ESC[H ESC[J.
+        # Each page is a screen of its own, recorded as the person sees it: its title bar first, nothing of the clear.
+        # Two runs that differ in the clear (another window height, its line ends) and in how many of a picker's
+        # redraws they caught give the same golden text
+        a, b = wizard_run(), wizard_run(rows=40, nl=b"\n", redraws=True)
+        parts = [[(n, screens.clean(screens.plain(r[s:e]), [])) for n, s, e in screens.wizard_parts(r)] for r in (a, b)]
+        self.assertEqual(parts[0], parts[1])
+        self.assertEqual([n for n, _ in parts[0]], ["guide-0-start", "guide-1-claude-code", "guide-2-sign-in-to-claude", "guide-9-end"])
+        for n, t in parts[0]:
+            self.assertRegex(t.split("\n")[0], r"^ ADE set-up +(Welcome|Step \d of 7|Done)$", n)
+            self.assertNotIn("\n\n\n", t, n)
+        self.assertIn("Claude Code\n\nClaude Code is not installed. Install it now? [y/N] yes\n  ✓ checked", parts[0][1][1])
+        # the whole guide as one text too: a clear between two screens is one blank line, however tall the window
+        self.assertEqual(screens.clean(screens.plain(a), []), screens.clean(screens.plain(b), []))
+        self.assertIn("comes back here)\n\n ADE set-up", screens.clean(screens.plain(a), []))
+
+    def test_report_counts_a_wizard_screen_as_a_screen(self):
+        # story D11: a wizard screen's last line (Enter: ...) ends a screen; it is not a question. The screen is listed with its time
+        r = wizard_run(); n, s, e = screens.wizard_parts(r)[0]; welcome = screens.clean(screens.plain(r[s:e]), [])
+        self.assertEqual(screens.questions_of(welcome), [])
+        rep = screens.report("linux", "ade 0.2.24", [("ok", "install", "", 1.0)], [("02-" + n, welcome, 2.5)], [], [])
+        for want in ("| Screens the person sees | 1 |", "| Questions asked | 0 |", "| 02-guide-0-start | 2.5 | "):
+            self.assertIn(want, rep)
 
     def test_questions_with_their_defaults(self):
         q = screens.questions_of("Install it now? [y/N] y\nSet up now? [Y/n] \nKind of teammate (1-13): 1\nHow do you use Claude? [account]: \nBot token (hidden; Enter skips): \nPress Enter when done (or type later): \n")
@@ -181,6 +230,24 @@ class Golden(unittest.TestCase):
                 t = open(os.path.join(d, n)).read()
                 self.assertNotIn("\x1b", t, n); self.assertNotIn("ade-golden.", t, n); self.assertNotIn("stand-in-token", t, n)
 
+    def test_golden_files_current(self):
+        # story D11: since ade 0.2.24 (A60) the guide is its set-up wizard, from the install's own terminal: the golden
+        # screens are the wizard's pages (taken from a CI run of the golden job), each with its title bar first
+        import re
+        for target in ("linux", "macos"):
+            d = os.path.join(G, "transcripts", target); names = sorted(os.listdir(d))
+            def first(n): return open(os.path.join(d, n)).read().split("\n")[0]
+            def has(suffix): return [n for n in names if n.endswith(suffix)]
+            self.assertEqual(len(has("-install.txt")), 1, target); self.assertNotIn("ADE set-up", open(os.path.join(d, has("-install.txt")[0])).read())
+            self.assertEqual(len(has("-guide-0-start.txt")), 1, target); start = has("-guide-0-start.txt")[0]
+            self.assertRegex(first(start), r"^ ADE set-up +Welcome$", target)
+            self.assertIn("Enter: start   " + WIZ, open(os.path.join(d, start)).read(), target)
+            steps = [n for n in names if re.search(r"-guide-[1-7]-", n)]
+            self.assertGreaterEqual(len(steps), 4, target)
+            for n in steps: self.assertRegex(first(n), r"^ ADE set-up +Step [1-7] of 7$", "%s/%s" % (target, n))
+            self.assertEqual(len(has("-guide-9-end.txt")), 1, target)
+            self.assertRegex(first(has("-guide-9-end.txt")[0]), r"^ ADE set-up +(Done|Not finished)$", target)
+
     def test_pending_steps_name_a_story_the_drill_story_lists(self):
         story = open(os.path.join(ROOT, "docs", "stories", "D3-golden-path-drill.md")).read()
         src = open(os.path.join(G, "run.py")).read()
@@ -280,6 +347,65 @@ class Answer(unittest.TestCase):
         want = ["y", "n"] + [r[-1] if r[-1] in ("y", "n") else typed.get(r[-1], r[-1]) + "\n" for r in rows if not r[0].startswith("?")] + [""]
         self.assertEqual(self.read_got(), want)
         self.assertEqual(acted, ["@second-terminal", "@message-the-bot", "@lock"])
+
+    def guide_asks(self, run, ends):
+        """the guide's own questions (answers/guide.txt) as a fake asks them, a wizard screen after each in `ends`; and
+        what each should get"""
+        rows = [r.rstrip("\n").split("\t") for r in open(os.path.join(G, "answers", "guide.txt")) if r.strip() and not r.startswith("#")]
+        typed = {"@enter": "", "@hub": run.HUB, "@token": run.TOKEN}; asks, want = [], []
+        for r in (r for r in rows if not r[0].startswith("?")):
+            asks.append(["key" if r[-1] in ("y", "n") else "line", r[0]]); want.append(r[-1] if r[-1] in ("y", "n") else typed.get(r[-1], r[-1]) + "\n")
+            if r[0] in ends: asks.append(["wizard", "next"]); want.append("\n")
+        return asks, want
+
+    def stand_in_acts(self, run, d):
+        """what the guide sends the person away to do, as no-ops; and the hub it makes"""
+        class Second:
+            def wait(self, timeout): return 0
+        def act(do):
+            if do == "@second-terminal": d.second = Second()
+        d.act = act
+        os.makedirs(os.path.join(d.home, "hubs", run.HUB)); open(os.path.join(d.home, "hubs", run.HUB, "hub.conf"), "w").close()
+
+    def test_wizard_enter_answered(self):
+        # story D11: ade 0.2.24's set-up wizard (A60) ends each screen with "Enter: <what>   Ctrl-C: stop (ade setup
+        # comes back here)" and waits for Enter; keys typed before that line shows are dropped. The guide answers it
+        # with Enter every time it comes (two in a row, too, and after the guide's last answer) and types nothing else
+        # into it; the guide's own answers stay as they are
+        run = golden_run()
+        asks, want = self.guide_asks(run, ("How do you use Claude?", "Press Enter to open github.com", "Pick any"))
+        asks = [["wizard", "start"], ["key", "Install node now? [y/N]"], ["wizard", "next"]] + asks + [["wizard", "next"], ["wizard", "next"]]
+        want = ["\n", "y", "\n"] + want + ["\n", "\n", ""]
+        run, d = self.drill(asks); self.stand_in_acts(run, d)
+        d.guide()
+        self.assertEqual(self.read_got(), want)
+
+    def test_install_goes_on_into_guide(self):
+        # story D11: at a terminal, install.sh goes on into `ade setup --install`: the wizard's first screen, on the
+        # install's own terminal. The guide drives that terminal (the person never types ade setup) and starts no
+        # second one; the install's screen ends where the wizard's first page begins
+        installer = ("mkdir -p ~/.local/bin && printf '#!/bin/sh\\necho ade 0.2.24\\n' > ~/.local/bin/ade && chmod +x ~/.local/bin/ade\n"
+                     "echo installed ade 0.2.24 to ~/.local/bin/ade\n"
+                     '"$FAKE_PY" "$FAKE_ASKER" < /dev/tty > /dev/tty || exit 1\n')
+        asks, want = self.guide_asks(golden_run(), ("How do you use Claude?",))
+        asks = [["wizard", "start"], ["key", "Install node now? [y/N]"], ["wizard", "next"]] + asks + [["wizard", "next"]]
+        want = ["\n", "y", "\n"] + want + ["\n", ""]
+        run, d = self.drill(asks, installer)
+        self.assertEqual(d.install(), "ade 0.2.24 (the release, as curl ... | bash installs it)")
+        self.stand_in_acts(run, d)
+        d.guide()
+        self.assertEqual(self.read_got(), want)
+        self.assertEqual(len(d.terms), 1)   # one terminal: no second ade setup
+        self.assertEqual([n for n, _ in d.shown], ["install", "guide"])
+        install, guide = d.shown[0][1].raw, d.shown[1][1].raw
+        self.assertIn(b"installed ade 0.2.24", install); self.assertNotIn(b"ADE set-up", install)
+        self.assertTrue(guide.startswith(b"\x1b[H\x1b[J"), guide[:40]); self.assertEqual(install + guide, d.terms[0].raw)
+        # recorded: the install, then a screen per wizard page, each with its time
+        run.OUT = os.path.join(self.d, "out"); d.tg = d.tmux = d.work; d.env["ADE_TMUX_SOCKET"] = "ade-golden-test"
+        shown = d.record()
+        self.assertEqual([n for n, _, _ in shown], ["01-install", "02-guide-0-start", "03-guide-1", "04-guide-2", "05-guide-3"])   # the fake's pages have no title
+        self.assertTrue(all(sec is not None for _, _, sec in shown))
+        self.assertIn("Enter: start   " + WIZ, shown[1][1]); self.assertNotIn("ADE set-up", shown[0][1])
 
     def test_guide_txt_github_question(self):
         # story D9: ade main asks before it runs gh's sign-in; 0.2.22 does not (test_guide_txt_node_and_chromium runs that)
