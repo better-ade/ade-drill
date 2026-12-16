@@ -109,9 +109,56 @@ if not uploads(d, "always() && matrix.name == 'update'"): bad.append("the nightl
 print("\n".join("FAIL " + b for b in bad)) if bad else None
 sys.exit(1 if bad else 0)
 PY
+# the computer-update drill (story D13): its parts and fakes parse, and its logic passes offline against a fake docker
+# (computer_update_*); the drill itself needs Docker and the network, and CI runs it on every pull request and nightly
+for f in drills/computer-update/*.py tests/fakes/computer-update/* tests/fakes/computer-update/inside/*; do
+  [ -f "$f" ] || continue
+  case "$f" in *.py|*/docker|*/inside/ade) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" ;; *) bash -n "$f" ;; esac || { echo "FAIL syntax $f"; rc=1; }
+  case "$f" in tests/fakes/*) [ -x "$f" ] || { echo "FAIL not executable $f"; rc=1; } ;; esac
+done
+python3 tests/test_computer_update.py 2>&1 | tail -4 | grep -q '^OK' || { echo "FAIL tests/test_computer_update.py"; python3 tests/test_computer_update.py 2>&1 | tail -20; rc=1; }
+# d13_ci: ci.yml runs the drill and the ade-computer suite on every pull request (the suite as the matrix gives it), the
+# nightly runs the drill from the matrix, and both upload the drill's log as the `computer-update` artifact even when it fails
+python3 - <<'PY' || rc=1
+import json, re, sys
+bad = []
+def job(text, name):
+    m = re.search(r"(?ms)^  %s:\n(.*?)(?=^  [\w-]+:\n|\Z)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def uploads(block, cond):
+    for step in re.split(r"(?m)^      - ", block):
+        if "upload-artifact@" in step and re.search(r"(?m)^\s+name: computer-update$", step) and re.search(r"(?m)^\s+if: %s$" % re.escape(cond), step):
+            return re.search(r"(?m)^\s+path: \$\{\{ runner\.temp \}\}/computer-update$", step) is not None
+    return False
+def every_pr(t, name):
+    if not t: bad.append(f"ci.yml has no {name} job"); return
+    if not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*(#.*)?$", t): bad.append(f"ci.yml's {name} job does not run on ubuntu-24.04")
+    if re.search(r"(?m)^    if: ", t): bad.append(f"ci.yml's {name} job is limited by an if:, so it does not run on every pull request")
+suite = next((s for s in json.load(open("drills/matrix.json"))["suites"] if s.get("repo") == "ade-computer"), {})
+ci = open(".github/workflows/ci.yml").read(); t = job(ci, "computer-update"); s = job(ci, "computer-suite")
+every_pr(t, "computer-update"); every_pr(s, "computer-suite")
+if suite.get("setup", "-") not in t or "bash drills/computer-update.sh" not in t: bad.append("ci.yml's computer-update job does not free the disk as the suite does and run drills/computer-update.sh")
+if "COMPUTER_UPDATE_OUT: ${{ runner.temp }}/computer-update" not in t: bad.append("ci.yml's computer-update job does not write to runner.temp/computer-update")
+if not uploads(t, "always()"): bad.append("ci.yml does not upload runner.temp/computer-update as the computer-update artifact even when it fails")
+m = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", t)
+if not m or int(m.group(1)) > 30: bad.append("ci.yml's computer-update job has no timeout of at most 30 minutes")
+if not re.search(r'(?m)^\s+with: \{ repository: "?better-ade/ade-computer"?, fetch-depth: 0 \}$', s): bad.append("ci.yml's computer-suite job does not check out better-ade/ade-computer at main with its history")
+if f"run: {suite.get('setup', '-')}\n" not in s or f"run: {suite.get('command', '-')}\n" not in s: bad.append("ci.yml's computer-suite job does not run the matrix's ade-computer setup and command")
+n = open(".github/workflows/nightly.yml").read(); d = job(n, "drill")
+if "COMPUTER_UPDATE_OUT: ${{ runner.temp }}/computer-update" not in d: bad.append("the nightly does not run the drill with COMPUTER_UPDATE_OUT")
+if not uploads(d, "always() && matrix.name == 'computer-update'"): bad.append("the nightly does not upload runner.temp/computer-update as the computer-update artifact even when it fails")
+print("\n".join("FAIL " + b for b in bad)) if bad else None
+sys.exit(1 if bad else 0)
+PY
 python3 - <<'PY' || rc=1
 import json, os, sys
 m = json.load(open("drills/matrix.json")); bad = []
+# computer_suite_nightly (story D13): ade-computer at main on ubuntu-24.04, its verification command with the image tests
+# on, as its own CI runs it, after freeing the runner's disk as that CI does (the image outgrew a stock runner's disk)
+disk = "sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /"
+want = {"repo": "ade-computer", "os": "ubuntu-24.04", "command": "ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh", "setup": disk}
+if want not in m["suites"]: bad.append(f"computer_suite_nightly: no ade-computer suite as story D13 gives it: {want}")
+if {"name": "computer-update", "os": "ubuntu-24.04", "setup": disk} not in m["drills"]: bad.append("no computer-update drill on ubuntu-24.04 that frees the disk first")
 # d10_suite: ade-terminal's typecheck and unit tests at main, on Node 20 as its own CI, with the shells its tests run
 want = {"repo": "ade-terminal", "os": "ubuntu-latest", "command": "npm ci && npx tsc --noEmit && npm test",
         "setup": "sudo apt-get update && sudo apt-get install -y --no-install-recommends fish zsh && sudo n 20 && node --version"}
@@ -121,7 +168,7 @@ if {"name": "terminal", "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-
 for s in m["suites"]:
     for k in ("repo", "os", "command"):
         if not s.get(k): bad.append(f"suite missing {k}: {s}")
-    if s.get("os") not in ("ubuntu-latest", "macos-latest"): bad.append(f"unknown os: {s}")
+    if s.get("os") not in ("ubuntu-latest", "ubuntu-24.04", "macos-latest"): bad.append(f"unknown os: {s}")
 for d in m["drills"]:
     if not os.path.isfile(f"drills/{d['name']}.sh"): bad.append(f"no drills/{d['name']}.sh")
     if d.get("os") not in ("ubuntu-latest", "ubuntu-24.04", "macos-latest"): bad.append(f"unknown os: {d}")
