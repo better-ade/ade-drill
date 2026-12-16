@@ -129,6 +129,10 @@ class Procs:
 class WDError(Exception): pass
 
 
+class WDGone(WDError):
+    """tauri-driver gave no answer at all: the connection was refused, reset or closed, or no answer came in time"""
+
+
 class WD:
     def __init__(self, port): self.url = f"http://127.0.0.1:{port}"; self.sid = None
 
@@ -142,7 +146,7 @@ class WD:
             except ValueError: v = {}
             raise WDError(f"{v.get('error', e.code)}: {str(v.get('message', ''))[:300]}")
         except (urllib.error.URLError, OSError) as e:
-            raise WDError(f"no answer from tauri-driver: {e}")
+            raise WDGone(f"no answer from tauri-driver: {e}")
 
     def s(self, method, path, body=None, timeout=60): return self.req(method, f"/session/{self.sid}{path}", body, timeout)
 
@@ -364,6 +368,47 @@ class Drive:
 
 # -- the run ---------------------------------------------------------------------------------------------------------
 
+class Session:
+    """one go at the app: open() starts tauri-driver on new ports and a WebDriver session on the app under it;
+    close() quits the session and stops tauri-driver and what it started"""
+
+    def __init__(self, paths, env, logs, app, log, disp):
+        self.paths, self.env, self.logs, self.app, self.log, self.disp = paths, env, logs, app, log, disp
+        self.procs = Procs(); self.wd = None
+
+    def open(self):
+        port, native = free_port(), free_port()
+        td = self.procs.start("tauri-driver", [self.paths["tauri-driver"], "--port", str(port), "--native-port", str(native),
+                                               "--native-driver", self.paths["WebKitWebDriver"]], self.env, self.logs)
+        wait(lambda: listening(port) or td.poll() is not None, "tauri-driver to listen", 20)
+        if td.poll() is not None: raise Stop(f"tauri-driver exited ({td.returncode}); see processes.log")
+        self.wd = WD(port)
+        try: self.wd.start(self.app)
+        except WDError as e: raise Stop(f"WebDriver could not start the app: {e}")
+        self.log(f"WebDriver session {self.wd.sid}: the app is up under Xvfb :{self.disp}")
+        return self.wd
+
+    def state(self, last=20):
+        """for the log when the connection is lost: processes.log's last lines, and which of the app (a process run
+        from the extracted AppImage) and WebKitWebDriver are still running"""
+        try:
+            with open(self.logs.name, errors="replace") as f: tail = f.read().splitlines()[-last:]
+        except OSError as e: tail = [f"(could not read it: {e})"]
+        lines = [f"the last {len(tail)} lines of processes.log:"] + ["  " + line for line in tail]
+        try: ps = subprocess.run(["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired) as e: return lines + [f"the app and WebKitWebDriver: unknown, ps did not run: {e}"]
+        root = os.path.dirname(self.app) + os.sep; seen = {"the app": [], "WebKitWebDriver": []}
+        for row in ps.splitlines():
+            pid, _, args = row.strip().partition(" "); args = args.strip()
+            if args.startswith(root) or " " + root in args: seen["the app"].append(pid)
+            elif os.path.basename(args.split(" ", 1)[0]) == "WebKitWebDriver": seen["WebKitWebDriver"].append(pid)
+        return lines + [f"{k}: " + (f"running (pid {', '.join(v)})" if v else "not running") for k, v in seen.items()]
+
+    def close(self):
+        if self.wd: self.wd.quit()
+        self.procs.stop()
+
+
 def main():
     a = argparse.ArgumentParser()
     for k in ("ref", "org", "work", "out"): a.add_argument("--" + k, required=True)
@@ -371,19 +416,22 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     log = Log(os.path.join(args.out, "terminal.log")); report = drill.Report(drill.FEATURES)
     log(f"terminal drill (story D10): the released ade-terminal {args.ref}, driven through WebDriver")
-    procs = Procs(); wd = None; why = "the drill stopped before it"
-    try:
+    procs = Procs(); fm_log = os.path.join(args.work, "filemanager.log")
+
+    def prepare():
+        """the release, the tools, the app, its home and the stand-ins, Xvfb and the file manager: what opens a new
+        Session on the app, and the Drive"""
         try:
             name, appimage, sha = release(args, log)
             report.ok("release", f"ade-terminal {args.ref}, {name}, sha256 {sha} as in the release's SHA256SUMS")
         except drill.Refused as e:
-            report.fail("release", str(e)); why = "the release did not check out"; return finish(log, report, why)
+            report.fail("release", str(e)); raise Stop("the release did not check out")
         paths = tools()
         app = extract(appimage, args.work)
         home = os.path.join(args.work, "home"); os.makedirs(home)
         hub = drill.make_hub(home)
         drill.default_app(home, os.path.join(HERE, "bin", "xdg-open"))
-        fm_log = os.path.join(args.work, "filemanager.log"); open(fm_log, "w").close()
+        open(fm_log, "w").close()
         run_dir = os.path.join(args.work, "run"); os.makedirs(run_dir, mode=0o700)
         disp = free_display()
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "WAYLAND_DISPLAY", "TERMINAL_APPIMAGE")}
@@ -403,17 +451,36 @@ def main():
         fm = procs.start("file manager", [sys.executable, os.path.join(HERE, "filemanager.py"), fm_log], env, subprocess.PIPE)
         line = fm.stdout.readline().decode().strip() if fm.stdout else ""
         if line != "ready": raise Stop(f"the stand-in file manager did not start: {line or fm.poll()}")
-        port, native = free_port(), free_port()
-        td = procs.start("tauri-driver", [paths["tauri-driver"], "--port", str(port), "--native-port", str(native),
-                                          "--native-driver", paths["WebKitWebDriver"]], env, logs)
-        wait(lambda: listening(port) or td.poll() is not None, "tauri-driver to listen", 20)
-        if td.poll() is not None: raise Stop(f"tauri-driver exited ({td.returncode}); see processes.log")
-        wd = WD(port)
-        try: wd.start(app)
-        except WDError as e: raise Stop(f"WebDriver could not start the app: {e}")
-        log(f"WebDriver session {wd.sid}: the app is up under Xvfb :{disp}")
-        d = Drive(wd, log, args.out, home, hub, fm_log, env, os.path.dirname(app))
-        d.start()
+        return (lambda: Session(paths, env, logs, app, log, disp),
+                Drive(None, log, args.out, home, hub, fm_log, env, os.path.dirname(app)))
+
+    try: why, said = run(prepare, report, log)
+    finally:
+        procs.stop()
+        if os.path.exists(fm_log): shutil.copyfile(fm_log, os.path.join(args.out, "filemanager.log"))
+    return finish(log, report, why, said)
+
+
+def run(prepare, report, log):
+    """The drill after its setup, into report: prepare() gives what opens a new Session and the Drive; the session's
+    start, then each feature once. When tauri-driver gives no answer (WDGone) during the start, and only then, the drill
+    restarts once: the log says what it saw, the session closes (tauri-driver and what it started stop), and a new one,
+    on new ports and the same home, runs the start again. A second drop there ends it. Returns why the features it did
+    not reach were not run, and the lines the output gets before the report."""
+    why, said, s = "the drill stopped before it", [], None
+    try:
+        new_session, d = prepare()
+        for attempt in (1, 2):
+            s = new_session(); d.wd = wd = s.open()
+            try:
+                d.start(); break
+            except WDGone as e:
+                log(f"tauri-driver lost the connection at the start: {e}")
+                for line in s.state(): log(line)
+                s.close(); s = None
+                if attempt == 2: raise Stop(f"tauri-driver lost the connection at the start twice ({e})")
+                said.append(f"restarted once: tauri-driver lost the connection at the start ({e})")
+                log("restarting once: a new tauri-driver on new ports, a new session on the same home")
         for feature in ("thoughts_popout", "attach_pdf", "reveal", "agent_strip", "hub_projects"):
             log(f"-- {feature}")
             try: report.ok(feature, getattr(d, feature)())
@@ -426,13 +493,12 @@ def main():
     except Exception as e:   # a bug in the drill: it says so, and no feature passes for it
         why = f"the drill hit {type(e).__name__}: {e}"; log(traceback.format_exc())
     finally:
-        if wd: wd.quit()
-        procs.stop()
-        if 'fm_log' in locals() and os.path.exists(fm_log): shutil.copyfile(fm_log, os.path.join(args.out, "filemanager.log"))
-    return finish(log, report, why)
+        if s: s.close()
+    return why, said
 
 
-def finish(log, report, why):
+def finish(log, report, why, said=()):
+    for line in said: log(line, report=True)
     log("report:")
     for line in report.finish(why): log(line, report=True)
     return 0 if report.passed() else 1
