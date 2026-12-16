@@ -42,3 +42,21 @@ drill's two image pulls, in parallel with the other jobs.
 
 ## Not in this story
 The golden path on `GOLDEN_TARGET=computer` in the nightly (after D11, its own story); arm64.
+
+## Evidence (AC 7)
+Pull request #22 (https://github.com/better-ade/ade-drill/pull/22), commit e0bb0eb. Run 49749443342
+(https://github.com/better-ade/ade-drill/actions/runs/49749443342), 2026-12-16:
+- `suite ade-computer (ubuntu-24.04, image tests)`, job 153256921722
+  (https://github.com/better-ade/ade-drill/actions/runs/49749443342/job/153256921722): **success**. It ran
+  ade-computer at main a07354b with `ADE_COMPUTER_IMAGE_TESTS=1 bash tests/run.sh`, and its last line was `ok`
+  (test_desktop_mcp 19, test_image 17, test_launcher 22, test_publish 5, test_schedules 9, test_static 18; 0 skipped;
+  20 minutes).
+- `computer update (ADE Computer, the previous release to the newest)`, job 153256921820
+  (https://github.com/better-ade/ade-drill/actions/runs/49749443342/job/153256921820): **success** in 6 minutes:
+  `ok picks_releases` (v0.1.9 then v0.1.10), `ok keeps_home`, `ok keeps_hub` (/home/ade/hubs/drill),
+  `ok new_image` (0.1.10, sha256:a7a9d656dfce, healthy, 24 processes as uid 1000), `ok cleans_up`, `ok`.
+- `ci / verify` (`bash tests/run.sh`), job 153256921952: success.
+- The run's other failures are the golden path (3 jobs) and raw Ubuntu (4 jobs). Each stopped at `ade setup`'s new
+  start screen ("Enter: start   Ctrl-C: stop (ade setup comes back here)"). Either the drill had no answer for it, or
+  the install did not end within 180 s. These drills are not part of D13. Main's nightly fails them too (run
+  49712418749), and story D11's branch is the one that changes them.
