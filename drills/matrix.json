@@ -28,6 +28,8 @@
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "server", "ade": "main" },
     { "name": "raw-ubuntu", "os": "ubuntu-latest", "target": "desktop", "ade": "main" },
     { "name": "terminal",   "os": "ubuntu-24.04", "setup": "bash drills/terminal/ci-tools.sh" },
+    { "name": "update", "os": "ubuntu-latest" },
+    { "name": "update", "os": "macos-latest" },
     { "name": "computer-update", "os": "ubuntu-24.04",
       "setup": "sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /" }
   ]
