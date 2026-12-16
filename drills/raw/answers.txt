@@ -4,6 +4,9 @@
 # picks "stop" in ade's failure menu (the person then follows what the screen says), @pick:<word> types the number
 # shown next to that word, and @second-terminal, @message-the-bot, @lock are what the guide sends the person away to do.
 # The first rule that matches wins.
+# ade's set-up wizard (ade-cli A60, story D11): each screen ends with this line and waits for Enter, at install (install.sh
+# goes on into it) and in the guide; Enter each time it comes
+^Enter: \S.*   Ctrl-C: stop \(ade setup comes back here\)$	@enter
 ^Install (\S+ )*(bat|poppler-utils|chafa)( \S+)* now\?	n
 ^Install Chromium for the agents' browser	n
 Claude Code is not installed\. Install it now\?	y
