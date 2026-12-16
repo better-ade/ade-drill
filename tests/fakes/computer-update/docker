@@ -1,0 +1,146 @@
+#!/usr/bin/env -S python3 -I
+"""A fake docker for tests/test_computer_update.py (story D13): the calls the computer-update drill and the stand-in
+launcher make, on containers, volumes and networks kept as a JSON file in $FAKE_DOCKER_STATE. A volume is a folder
+there, and `exec` runs its command on this machine as the computer would, with that folder as its HOME and the
+stand-in ade (inside/) first on its PATH. $FAKE_DOCKER_STATE/scenario.json says what the registry has and how each
+image behaves; every call is appended to $FAKE_DOCKER_STATE/calls.log.
+  images     {ref: id} the registry serves (pull)
+  fail       ["run <ref>", "volume rm", "rm", ...]: calls that fail
+  health     {ref: status} (default healthy)
+  top        {ref: `docker top` text} (default: ade processes and Docker's runc start as root)
+  claude     {ref: false}: /usr/local/bin/claude never arrives
+  on_start   {ref: shell command}: run in the home as the container starts (an image that changes the home)
+  doctor     {ref: {"extra": lines, "rc": n}} for the stand-in ade doctor"""
+import json, os, subprocess, sys
+
+STATE = os.environ["FAKE_DOCKER_STATE"]
+DB = os.path.join(STATE, "docker.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOP = "PID                 UID                 COMMAND\n1                   1000                tini\n" \
+      "7                   1000                Xvfb\n9                   0                   runc:[2:INIT]\n"
+
+
+def load(path, empty):
+    try:
+        with open(path) as f: return json.load(f)
+    except FileNotFoundError: return empty
+
+
+def save(db):
+    with open(DB + ".new", "w") as f: json.dump(db, f, indent=1)
+    os.replace(DB + ".new", DB)
+
+
+def out(text, rc=0):
+    if text: sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    sys.exit(rc)
+
+
+def err(text, rc=1):
+    sys.stderr.write(f"Error response from daemon: {text}\n"); sys.exit(rc)
+
+
+def volume_dir(name): return os.path.join(STATE, "volumes", name)
+
+
+def template(fmt, c):
+    """the few -f templates the stand-in launcher uses"""
+    return {"{{.State.Status}}": c["State"]["Status"], "{{.State.Health.Status}}": c["State"]["Health"]["Status"],
+            "{{.Image}}": c["Image"]}[fmt]
+
+
+def main(argv):
+    db = load(DB, {"images": {}, "containers": {}, "volumes": [], "networks": []})
+    sc = load(os.path.join(STATE, "scenario.json"), {})
+    with open(os.path.join(STATE, "calls.log"), "a") as f: f.write(" ".join(argv) + "\n")
+    if " ".join(argv[:2]) in sc.get("fail", []) or (argv[:1] == ["rm"] and "rm" in sc.get("fail", [])):
+        err(f"fake failure of docker {' '.join(argv[:2])}")
+    cmd, args = (argv[0] if argv else ""), argv[1:]
+    fmt = None
+    if cmd in ("inspect", "container") and "-f" in args: i = args.index("-f"); fmt = args[i + 1]; args = args[:i] + args[i + 2:]
+    if cmd == "info": out("Server Version: fake")
+    if cmd == "pull":
+        ref = args[-1]
+        if ref not in sc.get("images", {}): err(f"manifest for {ref} not found: manifest unknown")
+        db["images"][ref] = sc["images"][ref]; save(db); out(f"Status: Downloaded newer image for {ref}\n{ref}")
+    if cmd == "image" and args[:1] == ["inspect"]:
+        ref = args[-1]
+        if ref not in db["images"]: err(f"No such image: {ref}")
+        out(json.dumps([{"Id": db["images"][ref], "RepoTags": [ref]}]))
+    if cmd in ("inspect", "container") and (cmd == "inspect" or args[:1] == ["inspect"]):
+        name = args[-1]; c = db["containers"].get(name)
+        if not c: err(f"No such container: {name}")
+        out(template(fmt, c) if fmt else json.dumps([c]))
+    if cmd == "network":
+        sub, name = args[0], args[-1]
+        if sub == "inspect": out(json.dumps([{"Name": name}])) if name in db["networks"] else err(f"network {name} not found")
+        if sub == "create":
+            if name in db["networks"]: err(f"network with name {name} already exists")
+            db["networks"].append(name); save(db); out("netid")
+        if sub == "rm":
+            if name not in db["networks"]: err(f"network {name} not found")
+            if any(c["Network"] == name for c in db["containers"].values()): err(f"network {name} has active endpoints")
+            db["networks"].remove(name); save(db); out(name)
+    if cmd == "volume":
+        sub, name = args[0], args[-1]
+        if sub == "inspect": out(json.dumps([{"Name": name}])) if name in db["volumes"] else err(f"get {name}: no such volume")
+        if sub == "rm":
+            if name not in db["volumes"]: err(f"get {name}: no such volume")
+            if any(c["Volume"] == name for c in db["containers"].values()): err(f"remove {name}: volume is in use")
+            db["volumes"].remove(name); subprocess.run(["rm", "-rf", volume_dir(name)]); save(db); out(name)
+    if cmd == "run":
+        ref = args[-1]; name = args[args.index("--name") + 1]; net = args[args.index("--network") + 1]
+        mount = next(a for a in args if a.startswith("type=volume,"))
+        vol = dict(kv.split("=", 1) for kv in mount.split(","))["src"]
+        labels = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--label")
+        if name in db["containers"]: err(f"Conflict. The container name \"/{name}\" is already in use", 125)
+        if net not in db["networks"]: err(f"network {net} not found", 125)
+        if ref not in db["images"]:
+            if ref not in sc.get("images", {}): err(f"manifest for {ref} not found", 125)
+            db["images"][ref] = sc["images"][ref]
+        if f"run {ref}" in sc.get("fail", []): err(f"fake failure to start {ref}", 125)
+        if vol not in db["volumes"]: db["volumes"].append(vol)
+        os.makedirs(volume_dir(vol), exist_ok=True)
+        if sc.get("on_start", {}).get(ref):
+            subprocess.run(["bash", "--noprofile", "--norc", "-c", sc["on_start"][ref]], cwd=volume_dir(vol), env=home_env(vol, ref))
+        db["containers"][name] = {"Id": "c-" + name, "Name": "/" + name, "Image": db["images"][ref], "Volume": vol,
+                                  "Network": net, "Config": {"Image": ref, "Labels": labels},
+                                  "State": {"Status": "running", "Health": {"Status": sc.get("health", {}).get(ref, "healthy")}}}
+        save(db); out("c-" + name)
+    if cmd in ("stop", "start"):
+        name = args[-1]; c = db["containers"].get(name)
+        if not c: err(f"No such container: {name}")
+        c["State"]["Status"] = "exited" if cmd == "stop" else "running"; save(db); out(name)
+    if cmd == "rm":
+        name = args[-1]
+        if name not in db["containers"]: err(f"No such container: {name}")
+        del db["containers"][name]; save(db); out(name)
+    if cmd == "top":
+        c = db["containers"].get(args[0])
+        if not c or c["State"]["Status"] != "running": err(f"container {args[0]} is not running")
+        out(sc.get("top", {}).get(c["Config"]["Image"], TOP))
+    if cmd == "exec":
+        i = 0
+        while args[i].startswith("-"): i += 2 if args[i] in ("-u", "-w", "-e") else 1
+        name, run = args[i], args[i + 1:]
+        c = db["containers"].get(name)
+        if not c or c["State"]["Status"] != "running": err(f"container {name} is not running")
+        ref = c["Config"]["Image"]
+        if run == ["test", "-x", "/usr/local/bin/claude"]: sys.exit(0 if sc.get("claude", {}).get(ref, True) else 1)
+        if run[:1] == ["bash"]: run = ["bash", "--noprofile", "--norc"] + [a for a in run[1:] if a != "-l"]
+        sys.exit(subprocess.run(run, cwd=volume_dir(c["Volume"]), env=home_env(c["Volume"], ref)).returncode)
+    if cmd == "logs": out("")
+    err(f"the fake docker has no {' '.join(argv[:2])}", 2)
+
+
+def home_env(vol, ref):
+    """the computer's environment: its home is the volume, the stand-in ade comes first, nothing of this machine's git
+    or shell set-up comes in"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BASH_ENV", "XDG_"))}
+    env.update(HOME=volume_dir(vol), PATH=os.path.join(HERE, "inside") + os.pathsep + env.get("PATH", ""),
+               FAKE_COMPUTER_IMAGE=ref)
+    return env
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,52 @@
+#!/usr/bin/env -S python3 -I
+"""A stand-in for ade inside the fake computer (tests/fakes/computer-update/docker): `hub new`, `hub list` and
+`doctor`, with ade 0.2.24's files (~/.config/ade/hub, ~/.config/ade/hubs, a hub is bin/lib.sh and hub.conf) and output
+shapes. `doctor` adds the scenario's extra lines for this image and exits with its rc."""
+import json, os, sys
+
+HOME = os.environ["HOME"]; CONF = os.path.join(HOME, ".config", "ade")
+REF = os.environ.get("FAKE_COMPUTER_IMAGE", "")
+
+
+def read(p, empty=""):
+    try:
+        with open(p) as f: return f.read()
+    except FileNotFoundError: return empty
+
+
+def is_hub(p): return os.path.isfile(os.path.join(p, "bin", "lib.sh")) and os.path.isfile(os.path.join(p, "hub.conf"))
+
+
+def default(): return read(os.path.join(CONF, "hub")).strip()
+
+
+a = sys.argv[1:]
+if a[:2] == ["hub", "new"]:
+    hub = os.path.join(HOME, "hubs", a[2]); os.makedirs(os.path.join(hub, "bin"), exist_ok=True)
+    for f in ("bin/lib.sh", "hub.conf"): open(os.path.join(hub, f), "w").close()
+    os.makedirs(CONF, exist_ok=True)
+    with open(os.path.join(CONF, "hubs"), "a") as f: f.write(hub + "\n")
+    with open(os.path.join(CONF, "hub"), "w") as f: f.write(hub + "\n")
+    print(f"default hub: ~/hubs/{a[2]}"); sys.exit(0)
+if a[:2] == ["hub", "list"]:
+    d = default(); seen = []
+    for p in read(os.path.join(CONF, "hubs")).splitlines() + ([d] if d else []):
+        if not p or p in seen: continue
+        seen.append(p); print(("* " if p == d else "  ") + (p if is_hub(p) else p + " (missing)"))
+    sys.exit(0)
+if a[:1] == ["doctor"]:
+    sc = {}
+    try: sc = json.load(open(os.path.join(os.environ["FAKE_DOCKER_STATE"], "scenario.json"))).get("doctor", {}).get(REF, {})
+    except FileNotFoundError: pass
+    d = default()
+    print("ade tools:\n  git      installed\n  yazi     missing (extra: ade files with ADE_FILES=yazi; not read-only)\n"
+          "  ade setup --tools installs what is missing")
+    print("%-8s %-22s %s" % ("OK", "claude", "2.1.332 (Claude Code)"))
+    print("%-8s %-22s %s" % ("OK", "git", "git version 2.43.0"))
+    print("%-8s %-22s %s" % ("MISSING", "ssh", "not installed"))
+    if d and is_hub(d): print("%-8s %-22s %s" % ("OK", "hub memory link", f"{HOME}/.claude/projects/x/memory"))
+    else: print("%-8s %-22s %s" % ("MISSING", "hub memory link", "no hub"))
+    print("%-8s %-22s %s" % ("MISSING", "github login", "gh auth login"))
+    if sc.get("extra"): print(sc["extra"])
+    sys.exit(sc.get("rc", 0))
+sys.stderr.write(f"the stand-in ade has no {' '.join(a)}\n"); sys.exit(2)

@@ -1,0 +1,38 @@
+#!/bin/bash
+# A stand-in for ADE Computer's launcher (bin/ade-computer) in tests/test_computer_update.py (story D13): up, shell and
+# rm, with the real one's names, image (../VERSION), password folder and Docker calls, so the drill runs offline against
+# tests/fakes/computer-update/docker. It does not wait for healthy (the fake starts healthy or not at once), and it
+# records the HOME it ran with in $FAKE_DOCKER_STATE/launcher.log.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+VERSION="$(tr -d ' \n' < "$here/../VERSION" 2> /dev/null)"
+IMG="${ADE_COMPUTER_IMAGE:-ghcr.io/better-ade/computer:${VERSION:-latest}}"
+D="${ADE_COMPUTER_DOCKER:-docker}"
+ctr() { printf 'ade-computer-%s' "$1"; }
+vol() { printf 'ade-computer-%s-home' "$1"; }
+net() { printf 'ade-computer-%s-net' "$1"; }
+echo "$VERSION $* HOME=$HOME" >> "$FAKE_DOCKER_STATE/launcher.log"
+n="${2:-}"; printf '%s' "$n" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' || { echo "ade-computer: bad name '$n'" >&2; exit 2; }
+case "${1:-}" in
+  up)
+    [ -z "$("$D" inspect -f '{{.State.Status}}' "$(ctr "$n")" 2> /dev/null)" ] || { echo "ade-computer: $n is there" >&2; exit 1; }
+    mkdir -p "$HOME/.config/ade/computers/$n" && echo password > "$HOME/.config/ade/computers/$n/password" || exit 1
+    made=0
+    if ! "$D" network inspect "$(net "$n")" > /dev/null 2>&1; then
+      "$D" network create --label "ade-computer.name=$n" "$(net "$n")" > /dev/null || exit 1; made=1; fi
+    "$D" run -d --name "$(ctr "$n")" --hostname "$n" --label "ade-computer.name=$n" --label "ade-computer.image=$IMG" \
+      --network "$(net "$n")" --mount "type=volume,src=$(vol "$n"),dst=/home/ade" -- "$IMG" > /dev/null && {
+      echo "ade-computer: $n is up"; exit 0; }
+    "$D" rm -f "$(ctr "$n")" > /dev/null 2>&1; [ "$made" = 0 ] || "$D" network rm "$(net "$n")" > /dev/null 2>&1
+    echo "ade-computer: docker could not start $(ctr "$n")" >&2; exit 1 ;;
+  shell) exec "$D" exec -i -u ade -w /home/ade "$(ctr "$n")" bash -l ;;
+  rm)
+    shift 2; keep=0; yes=0
+    for a in "$@"; do case "$a" in --keep-home) keep=1 ;; --yes) yes=1 ;; *) exit 2 ;; esac; done
+    [ "$yes" = 1 ] || { echo "ade-computer: rm asks first and there is no terminal to ask at" >&2; exit 2; }
+    "$D" stop -t 20 "$(ctr "$n")" > /dev/null; "$D" rm -f "$(ctr "$n")" > /dev/null || exit 1
+    "$D" network rm "$(net "$n")" > /dev/null || exit 1
+    [ "$keep" = 1 ] || { "$D" volume rm "$(vol "$n")" > /dev/null || exit 1; rm -rf "$HOME/.config/ade/computers/$n"; }
+    echo "ade-computer: $n is removed" ;;
+  *) exit 2 ;;
+esac
