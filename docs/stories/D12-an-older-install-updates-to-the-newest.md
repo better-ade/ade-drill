@@ -1,6 +1,7 @@
 # D12: an older install updates to the newest
 
-Status: **Done 2026-12-16** (the reviewer's gate green on f79c31b; see Verification). Approved 2026-12-16 (owner:
+Status: **Done 2026-12-16** (the reviewer's gate green on f79c31b and, after the fix round, on a064e04; see
+Verification). Approved 2026-12-16 (owner:
 "stability and update drills please"). Risk: **high** (raised from low by the coordinator, 2026-12-16: the CI job's
 read-only `GITHUB_TOKEN` reaches `ade update`'s environment; otherwise a new drill in CI, public releases, a local hub
 with `--no-github`, no account, no sign-in).
@@ -102,6 +103,37 @@ privilege not widened. No blocking finding. Follow-ups, not blocking:
   - fixed in 87bdb71, test `TokenStaysInCI.test_dpkg_query_gets_no_token`
 - low: `run_pty`'s drain has no deadline and its `waitpid` blocks; two hung 900 s runs pass the job's 30 minutes, so
   the job is cancelled before it prints its report (still red).
+
+### Re-gate after the fix round
+Run by the reviewer (alvin-reyes's session, reviewer role), 2026-12-16, on a064e04 with a clean tree:
+```
+$ bash tests/run.sh
+ok
+exit=0
+$ python3 tests/test_update.py
+Ran 51 tests in 1.125s
+OK
+```
+The fix, 87bdb71, changes only `drills/update/drive.py` (three hunks, one per finding), its tests, the note and
+`update.sh`'s comment. Each fix holds:
+- the token in GitHub Actions only: `token` is `GITHUB_TOKEN` only when `GITHUB_ACTIONS == "true"`, and the header
+  and `ADE_INSTALL_GITHUB_TOKEN` both come from it. Every other child gets `person_env`, which holds no token.
+  `test_a_local_run_hands_on_no_token` checks all four child environments (both installers, the version check,
+  `ade update`) and the request's headers, unset and with `GITHUB_ACTIONS=false`.
+  `test_in_github_actions_the_jobs_token_is_handed_on_as_before` checks that CI still signs the read and hands the
+  token to Better Terminal's installer and `ade update`, and to nothing else.
+- the redirect: Authorization is an unredirected header. `test_a_redirect_does_not_get_the_signature` runs urllib's
+  own `redirect_request` and finds no Authorization.
+- `dpkg-query` runs with `PATH` alone; `test_dpkg_query_gets_no_token` checks it.
+- Proof the tests bite (a scratch copy): with the pre-fix drive.py, the three fix tests fail. With the token dropped in
+  CI, the CI test fails.
+
+CI on a064e04, run 49777392182: `ci / verify` success; `update (ubuntu-latest)` job 153351461541 and
+`update (macos-latest)` job 153351461635 success. The nine `ok` lines and `ok` are the same as above, and the token's
+permissions are still Contents: read, Metadata: read. Each log masks only checkout's and the env's `***`. Neither
+artifact (18 files each) holds a token marker. The golden and raw-ubuntu failures are D11's. Still open, not
+blocking: the `run_pty` finding above, and line 3 of docs/notes/D12.md still reads "Risk low ... no secret" (the
+builder's note; the story's risk, high, stands).
 
 ## Not in this story
 The hub's own update from its template (gap G8 stays `pending`); auto-update (A12); ADE Computer (D13).
