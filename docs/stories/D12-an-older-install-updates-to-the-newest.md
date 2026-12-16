@@ -94,8 +94,12 @@ privilege not widened. No blocking finding. Follow-ups, not blocking:
   `ADE_INSTALL_GITHUB_TOKEN`; docs/notes/D12.md says "no token reach ade" and "a local run ... unsigned reads". The same
   code would see the token in a person's own `ade update`, so exposure does not grow, but the note is wrong. Forward it
   only under `GITHUB_ACTIONS=true` and correct the note.
+  - fixed in 87bdb71, test `TokenStaysInCI.test_a_local_run_hands_on_no_token` (and
+    `test_in_github_actions_the_jobs_token_is_handed_on_as_before`)
 - low: `api_get` sets Authorization as a plain header, which urllib keeps on a redirect; use `add_unredirected_header`.
+  - fixed in 87bdb71, test `TokenStaysInCI.test_a_redirect_does_not_get_the_signature`
 - low: `dpkg-query` runs with the drill's whole environment.
+  - fixed in 87bdb71, test `TokenStaysInCI.test_dpkg_query_gets_no_token`
 - low: `run_pty`'s drain has no deadline and its `waitpid` blocks; two hung 900 s runs pass the job's 30 minutes, so
   the job is cancelled before it prints its report (still red).
 
