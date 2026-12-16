@@ -1,7 +1,8 @@
 """Tests of the update drill (story D12): the choice of releases, each check the drill makes after `ade update`, the
 person's terminal it runs ade in, the step report, and the matrix and CI entries. Offline: no ade, no Better Terminal
 and no network. The drill itself (drills/update.sh) runs in CI on Ubuntu and macOS, on every pull request and nightly."""
-import json, os, plistlib, re, shutil, sys, tempfile, time, unittest
+import argparse, io, json, os, plistlib, re, shutil, subprocess, sys, tempfile, time, unittest, urllib.request
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "drills", "update"))
@@ -293,6 +294,96 @@ class NoWizard(unittest.TestCase):
         self.assertEqual(os.path.realpath(os.path.join(first, "git")), os.path.realpath(os.path.join(a, "git")))
         self.assertEqual(hidden, [os.path.join(a, "claude")])
         self.assertEqual(drill.shadow_path(b, ["claude"], os.path.join(t, "s2")), (b, []))
+
+
+FAKE_TOKEN = "fake-test-token"   # never a real one
+
+
+class TokenStaysInCI(unittest.TestCase):
+    """the review's token findings (D12's fix round): the drill signs its release-list reads with GITHUB_TOKEN and hands
+    it to Better Terminal's installer and ade update (as ADE_INSTALL_GITHUB_TOKEN) in GitHub Actions only, never a token
+    from a person's shell; a redirect does not get the signature; dpkg-query gets no token"""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.t)
+
+    def new_drill(self):
+        """a Drill of its own folder, built from os.environ as it is now"""
+        work = tempfile.mkdtemp(dir=self.t)
+        args = argparse.Namespace(org="https://github.com/better-ade", work=work, out=os.path.join(work, "out"),
+                                  api="https://api.example.invalid", raw="https://raw.example.invalid")
+        os.makedirs(args.out)
+        return drive.Drill(args, lambda *a, **k: None, drill.Report(drill.FEATURES))
+
+    def drill_in(self, environ):
+        """(every child environment, every API request) of a Drill built in environ alone, in the steps the token
+        reaches: the release list, both installers (previous) and ade update at a terminal; no network, no command run"""
+        envs, requests = [], []
+
+        class Popen:
+            def __init__(self, argv, **kw): envs.append(kw["env"]); self.returncode = 0
+            def communicate(self, timeout=None): return b"ade 0.2.23\n", None
+
+        def run_pty(argv, env, cwd, timeout): envs.append(env); return 0, ""
+        def urlopen(req, timeout=None): requests.append(req); return io.BytesIO(b"[]")
+
+        with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(drive.subprocess, "Popen", Popen), \
+                mock.patch.object(drive.drill, "run_pty", run_pty), mock.patch.object(drive.urllib.request, "urlopen", urlopen), \
+                mock.patch.object(drive, "fetch", lambda url, dest: dest):
+            d = self.new_drill()
+            d.ade_prev, d.term_prev = "0.2.23", "0.42.0"
+            d.terminal = lambda: ("0.42.0", None)
+            d.get("ade-cli"); d.previous(); d.at_terminal("update", "update")
+        self.assertEqual(len(envs), 4); self.assertEqual(len(requests), 1)
+        return envs, requests[0]
+
+    def test_a_local_run_hands_on_no_token(self):
+        """a person's shell may export a broad personal token: without GITHUB_ACTIONS=true the drill neither signs its
+        reads with it nor hands it to the downloaded installers or ade"""
+        for ci in ({}, {"GITHUB_ACTIONS": "false"}):
+            envs, req = self.drill_in(dict(ci, PATH="/usr/bin:/bin", HOME=self.t, GITHUB_TOKEN=FAKE_TOKEN))
+            for env in envs:
+                self.assertEqual([k for k in env if "TOKEN" in k], [], ci)
+                self.assertFalse(any(FAKE_TOKEN in v for v in env.values()), ci)
+            self.assertIsNone(req.get_header("Authorization"), ci)
+            self.assertNotIn(FAKE_TOKEN, str(req.header_items()), ci)
+
+    def test_in_github_actions_the_jobs_token_is_handed_on_as_before(self):
+        envs, req = self.drill_in({"PATH": "/usr/bin:/bin", "HOME": self.t, "GITHUB_ACTIONS": "true", "GITHUB_TOKEN": FAKE_TOKEN})
+        install_ade, version, install_terminal, update = envs
+        self.assertEqual(install_terminal["ADE_INSTALL_GITHUB_TOKEN"], FAKE_TOKEN)
+        self.assertEqual(update["ADE_INSTALL_GITHUB_TOKEN"], FAKE_TOKEN)
+        for env in (install_ade, version): self.assertNotIn("ADE_INSTALL_GITHUB_TOKEN", env)
+        for env in envs: self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertEqual(req.get_header("Authorization"), f"Bearer {FAKE_TOKEN}")
+
+    def test_a_redirect_does_not_get_the_signature(self):
+        """urllib copies a request's headers to the redirect, not its unredirected ones"""
+        requests = []
+        def urlopen(req, timeout=None): requests.append(req); return io.BytesIO(b"[]")
+        with mock.patch.object(drive.urllib.request, "urlopen", urlopen):
+            drive.api_get("https://api.example.invalid", "better-ade", FAKE_TOKEN)("ade-cli")
+        req, = requests
+        self.assertEqual(req.unredirected_hdrs.get("Authorization"), f"Bearer {FAKE_TOKEN}")
+        self.assertNotIn("Authorization", req.headers)
+        moved = urllib.request.HTTPRedirectHandler().redirect_request(req, None, 302, "Found", {}, "https://elsewhere.invalid/x")
+        self.assertIsNone(moved.get_header("Authorization"))
+        self.assertEqual(moved.get_header("User-agent"), "ade-drill")
+
+    def test_dpkg_query_gets_no_token(self):
+        calls = []
+        def run(argv, **kw): calls.append((argv, kw)); return subprocess.CompletedProcess(argv, 0, "install ok installed 0.42.0", "")
+        environ = {"PATH": "/usr/bin:/bin", "HOME": self.t, "LANG": "en_US.UTF-8", "GITHUB_ACTIONS": "true",
+                   "GITHUB_TOKEN": FAKE_TOKEN, "GH_TOKEN": FAKE_TOKEN, "ADE_INSTALL_GITHUB_TOKEN": FAKE_TOKEN}
+        with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(drive.subprocess, "run", run):
+            d = self.new_drill(); d.os = "linux"
+            self.assertEqual(d.terminal(), ("0.42.0", None))
+        (argv, kw), = calls
+        self.assertEqual(argv[0], "dpkg-query")
+        self.assertIn("env", kw, "dpkg-query inherits the drill's whole environment")
+        self.assertEqual([k for k in kw["env"] if "TOKEN" in k], [])
+        self.assertFalse(any(FAKE_TOKEN in v for v in kw["env"].values()))
+        self.assertEqual(kw["env"]["PATH"], "/usr/bin:/bin")
 
 
 class StepReport(unittest.TestCase):

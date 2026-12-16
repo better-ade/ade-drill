@@ -36,8 +36,8 @@ def read_releases(get):
 def api_get(api, owner, token):
     def get(repo):
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "ade-drill"}
-        if token: headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(f"{api}/repos/{owner}/{repo}/releases?per_page=100", headers=headers)
+        if token: req.add_unredirected_header("Authorization", f"Bearer {token}")   # not sent on to a redirect
         with urllib.request.urlopen(req, timeout=60) as r: return json.load(r)
     return get
 
@@ -61,10 +61,11 @@ class Drill:
         self.ade_bin = os.path.join(self.prefix, "bin", "ade")
         owner = args.org.rstrip("/").rsplit("/", 1)[-1]
         self.raw = args.raw or f"https://raw.githubusercontent.com/{owner}"
-        self.get = api_get(args.api, owner, os.environ.get("GITHUB_TOKEN"))
         # Better Terminal's installer asks GitHub's API for the release; CI signs it with its read-only token, as the
-        # installer documents, so a shared runner's address is not refused for rate. The value is never logged.
-        token = os.environ.get("GITHUB_TOKEN")
+        # installer documents, so a shared runner's address is not refused for rate. The value is never logged. In GitHub
+        # Actions only: a person's shell may export a broad personal token, and a local run hands on none.
+        token = os.environ.get("GITHUB_TOKEN") if os.environ.get("GITHUB_ACTIONS") == "true" else None
+        self.get = api_get(args.api, owner, token)
         self.token_env = {"ADE_INSTALL_GITHUB_TOKEN": token} if token else {}
         path, hidden = drill.shadow_path(os.path.join(self.prefix, "bin") + os.pathsep + os.environ.get("PATH", ""), ["claude"],
                                          os.path.join(w, "shadow"))
@@ -126,7 +127,8 @@ class Drill:
         """(Better Terminal's version as ade finds it, the kept old app's version or None)"""
         if self.os == "macos":
             return drill.app_version(os.path.join(self.apps, APP)), drill.app_version(os.path.join(self.apps, OLD_APP))
-        r = subprocess.run(["dpkg-query", "-W", "-f", "${Status} ${Version}", "better-terminal"], capture_output=True, text=True)
+        r = subprocess.run(["dpkg-query", "-W", "-f", "${Status} ${Version}", "better-terminal"], capture_output=True, text=True,
+                           env={"PATH": os.environ.get("PATH", os.defpath)})   # no token, nothing else of the drill's
         return drill.deb_version(r.stdout if r.returncode == 0 else ""), None
 
     def doctor(self, name):

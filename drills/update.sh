@@ -6,7 +6,7 @@
 # project, then `ade update --rollback` and `ade update` once more. Everything stays in the drill's own folder (HOME,
 # the ade prefix and, on macOS, the Applications folder ADE_PREFIX names); on Linux Better Terminal is a .deb (sudo).
 # Prints `ok <feature>` or `FAIL <feature>: <why>` per feature, then `ok` only when all pass. Each command's screen and
-# the log go to UPDATE_OUT (default drills/update/out). Needs the network; GITHUB_TOKEN, when set, signs the API calls.
+# the log go to UPDATE_OUT (default drills/update/out). Needs the network; GITHUB_TOKEN signs the API calls in GitHub Actions only.
 set -u; here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/lib.sh"
 out="${UPDATE_OUT:-$here/update/out}"; mkdir -p "$out"
