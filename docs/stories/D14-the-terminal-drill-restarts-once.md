@@ -1,6 +1,6 @@
 # D14: the terminal drill restarts once when tauri-driver loses the app
 
-Status: **Approved 2026-12-16** (owner: "yes pleas", to "a story so the terminal drill retries once when tauri-driver
+Status: **Done 2026-12-16** (approved 2026-12-16; owner: "yes pleas", to "a story so the terminal drill retries once when tauri-driver
 drops its connection"). Risk: **medium** (drill code in CI, no secret, account or sign-in; but a retry decides what
 counts as a failure, so the build's quick review applies).
 Verification command: `bash tests/run.sh`.
@@ -52,3 +52,12 @@ None beyond CI minutes (free for this public repo). A restart adds about a minut
 ## Not in this story
 A drop during a feature (not seen so far; its own story if it is). Why WebKitWebDriver cuts the link (the log lines in
 AC 3 are there to find out). The golden path on `GOLDEN_TARGET=computer`.
+
+## Evidence (AC 6)
+Pull request #24 (https://github.com/better-ade/ade-drill/pull/24), commit 9a2ad46. Run 49800275842
+(https://github.com/better-ade/ade-drill/actions/runs/49800275842), 2026-12-16:
+- `terminal app (the ade-terminal release)`, job 153430321461: **success** in 1m23s, one session (no drop this run):
+  `ok release` (v0.38.0), `ok attach_pdf`, `ok agent_strip`, `ok hub_projects`, `ok thoughts_popout`, `ok reveal`, `ok`.
+- `ci / verify` (`bash tests/run.sh`), job 153430321318: success. Every other check passed; `ade ui tour video` skipped.
+- The gate: ade-reviewer ran `bash tests/run.sh` on 9a2ad46 with a clean tree: `ok`, exit 0. No high or medium
+  findings; the lows are in the PR.
