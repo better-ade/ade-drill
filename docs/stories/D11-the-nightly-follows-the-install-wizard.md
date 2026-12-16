@@ -44,5 +44,17 @@ and what they change are unchanged.
 6. Evidence, not a test: this branch's CI golden and raw-ubuntu jobs get past `install` and `guide` (link the run).
    The nightly after the merge has no job failing at the wizard.
 
+## Evidence (this branch, PR #21)
+- CI run 49747175257 (https://github.com/better-ade/ade-drill/actions/runs/49747175257), the code before the golden
+  files: all four raw-ubuntu jobs and the golden ade main job passed; the golden release jobs (Ubuntu, macOS) passed
+  `install` and `guide` and every later step, failing only `screens` (23 screens changed: the wizard's pages). The
+  golden files for `linux` and `macos` were taken from its artifacts (golden-ubuntu-latest-release,
+  golden-macos-latest-release).
+- CI run 49748479000 (https://github.com/better-ade/ade-drill/actions/runs/49748479000), with those golden files: every
+  job passed. Golden release: `screens: 13 screens equal transcripts/linux/` (18 ok, 6 pending) and
+  `transcripts/macos/` (17 ok, 7 pending); golden ade main 17 ok, 6 pending; raw-ubuntu server and desktop, release
+  and main: `install` and `guide` ok (41 to 44 prompts answered). The pending rows are the G-gaps, as before.
+- The nightly after the merge is still to come (criterion 6's second half).
+
 ## Not in this story
 The pending gaps G2 to G8 (they stay `pending`); an update drill (D12); ADE Computer in the nightly (D13).
