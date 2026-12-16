@@ -1,6 +1,6 @@
 # D11: the nightly follows ade's install wizard
 
-Status: **Approved 2026-12-16** (owner: "stability and update drills please"). Risk: **low** (drill scripts, answer
+Status: **Done 2026-12-16** (reviewer; the nightly after the merge is still to check; approved 2026-12-16, owner: "stability and update drills please"). Risk: **low** (drill scripts, answer
 files, golden files and their tests; CI only, stand-ins for every account; no secret, sign-in, personal data or money).
 Verification command: `bash tests/run.sh`.
 Evidence: nightly run 49712418749 (2026-12-16, issue #20). Seven drill jobs fail, all at the same place: ade 0.2.24's
@@ -55,6 +55,13 @@ and what they change are unchanged.
   `transcripts/macos/` (17 ok, 7 pending); golden ade main 17 ok, 6 pending; raw-ubuntu server and desktop, release
   and main: `install` and `guide` ok (41 to 44 prompts answered). The pending rows are the G-gaps, as before.
 - The nightly after the merge is still to come (criterion 6's second half).
+
+## Verification (reviewer, 2026-12-16, head 1ba0366)
+- `bash tests/run.sh` on 1ba0366, run by the reviewer: output `ok`, exit code 0.
+- Criteria 1-5 map to tests: wizard_enter_answered, install_goes_on_into_guide, wizard_screens_stable, golden_files_current (tests/test_golden.py); raw_wizard_answer (tests/test_raw.py). Each asserts what its criterion says.
+- CI run 49749297862 on the PR head: every check reads pass (ci / verify, golden x3, raw Ubuntu x4, terminal app); ui tour skipped. Golden: install and guide ok, `13 screens equal` for linux and macos. Raw: install and guide ok, 41 to 44 prompts answered.
+- Scope: only golden, raw, their tests, the linux and macos golden files; computer golden untouched; no ADE_WIZARD=off in code.
+- Open: criterion 6's second half (the first nightly after the merge) is checked by the coordinator after the merge.
 
 ## Not in this story
 The pending gaps G2 to G8 (they stay `pending`); an update drill (D12); ADE Computer in the nightly (D13).
