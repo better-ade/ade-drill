@@ -4,7 +4,7 @@
 # The released ade-cli the ui-tour drill (story D5, drills/ui-tour.sh) drives: its one place. Override with ADE_UI_TOUR_REF.
 ADE_UI_TOUR_REF="${ADE_UI_TOUR_REF:-v0.2.16}"   # the release with U5 and U6
 # The released ade-terminal the terminal drill (story D10, drills/terminal.sh) drives: its one place. Override with ADE_TERMINAL_REF.
-ADE_TERMINAL_REF="${ADE_TERMINAL_REF:-v0.38.0}"   # the release with AT1, FS1, HP1, TH1 and RF2
+ADE_TERMINAL_REF="${ADE_TERMINAL_REF:-v0.43.0}"   # the current release (story D15): AT1, HP1, TH1, RF2, and FS4's strip on top
 cli="$(clone ade-cli)"; brain="$(clone ade-brain)"; method="$(clone ade-method)"
 pin_of() { sed -n "s/^$1=\"\${$1:-\([^}]*\)}\"\$/\1/p" "$cli/ade" | head -1; }
 m="$(pin_of ADE_METHOD_REF)"; r="$(pin_of ADE_REGISTRY_REF)"

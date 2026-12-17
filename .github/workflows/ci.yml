@@ -4,6 +4,8 @@ on:
   push: { branches: [main] }
   workflow_dispatch:   # one run from a branch checks the real-bot mode before a merge
 permissions: { contents: read }
+# story D15: a pull request's newer push cancels its older run; a run on main (or a dispatch) always finishes
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
 jobs:
   ci:
     uses: better-ade/.github/.github/workflows/verify.yml@v1
