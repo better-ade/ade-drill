@@ -1,6 +1,6 @@
 # D15: every drop at the start restarts, and a failing drill shows why
 
-Status: **Approved 2026-12-17** (owner: "yes please", to D15 on the e2e review page). Risk: **medium** (drill code
+Status: **Done 2026-12-17** (approved 2026-12-17; owner: "yes please", to D15 on the e2e review page). Risk: **medium** (drill code
 in CI; no secret, account or sign-in. It changes what counts as a failure, so the build's quick review applies).
 Verification command: `bash tests/run.sh`.
 
@@ -61,3 +61,20 @@ None beyond CI minutes (free for this public repo).
 - The file manager's `readline()` timeout.
 - Pinning `ubuntu-latest`.
 - The golden `ade_has` "pending" gap.
+
+## Evidence (AC 1 to 8)
+Pull request #26 (https://github.com/better-ade/ade-drill/pull/26), commit 939bdbe. Run 49941252875
+(https://github.com/better-ade/ade-drill/actions/runs/49941252875), 2026-12-17:
+- The gate: ade-reviewer ran `bash tests/run.sh` on 939bdbe with a clean tree: last line `ok`, exit 0. It covers AC 1 to 4
+  and AC 8 (`tests/test_terminal.py`: `test_wait_lets_a_drop_through`, `test_drop_in_a_wait_restarts`,
+  `test_drop_while_opening_restarts`, `test_stop_ends_the_group`; D14's five tests unchanged in body) and AC 5 and 6
+  (`tests/run.sh`: `failing_drill_shows_its_end`, `ci_cancels_superseded_pr_runs`).
+- AC 7: `terminal app (the ade-terminal release)`, job 153929583252: **pass** in 1m44s, on v0.43.0:
+  - `ok release: ade-terminal v0.43.0, Better.Terminal_0.43.0_amd64.AppImage, sha256 d8b5e082...c0ace as in the release's SHA256SUMS`
+  - `ok attach_pdf: drill-notes.pdf attached in the Scratchpad, shown as 'PDF×drill-notes.pdf', ...`
+  - `ok agent_strip: a sub-terminal opened in the strip of tabs on top of the terminal (y 44 to 78, the terminal from y 99); 'agent, working' shows the agent icon (data-agent-state=working)`
+  - `ok hub_projects: the Code trail's Projects group lists api (...), web (...)`
+  - `ok thoughts_popout: popped out over the window and docked back; the text was kept both ways`
+  - `ok reveal: the stand-in file manager was asked to show .../home/hub/notes/plan.md ...; nothing was opened`
+  - `ci / verify`: pass in 1m22s. The other jobs were still running when this was written.
+- Review (medium, quick): no high or medium findings; lows are in the PR.
