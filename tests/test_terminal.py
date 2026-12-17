@@ -1,7 +1,7 @@
 """Tests of the terminal drill (story D10): the pin, the checksum, the step report, the stand-in file manager's record,
 the stand-in claude and the stand-in hub. Offline: no app, no Xvfb, no WebDriver and no network. The drill itself
 (drills/terminal.sh) runs in CI on every pull request and nightly."""
-import http.server, json, os, platform, re, shutil, subprocess, sys, tempfile, threading, time, types, unittest
+import http.server, json, os, platform, re, shutil, signal, subprocess, sys, tempfile, threading, time, types, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "drills", "terminal"))
@@ -411,20 +411,92 @@ class FakeDrive:
         return feature
 
 
+class WaitingDrive(FakeDrive):
+    """a fake Drive whose start waits, as Drive.start does, for a page read that raises the next of starts (None: the
+    first terminal shows at once)"""
+
+    def start(self):
+        self.calls.append("start"); e = self.starts.pop(0)
+        def read():
+            self.calls.append("read")
+            if e: raise e
+            return "the first terminal"
+        drive.wait(read, "the first terminal to show", 3, 0.1)
+
+
+# a stand-in tauri-driver: an HTTP server on --port that answers POST /session as FAKE_TAURI_DRIVER says (drop: it
+# closes the connection with no answer; w3c: a W3C error; ok: a session), and DELETE; no app, no WebDriver
+FAKE_TAURI_DRIVER = r'''#!/usr/bin/env python3
+import http.server, json, os, sys, threading
+port, how = int(sys.argv[sys.argv.index("--port") + 1]), os.environ["FAKE_TAURI_DRIVER"]
+threading.Timer(60, os._exit, (0,)).start()   # never outlives its test
+class Handler(http.server.BaseHTTPRequestHandler):
+    def answer(self, code, value):
+        body = json.dumps({"value": value}).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if how == "drop": self.close_connection = True
+        elif how == "w3c": self.answer(500, {"error": "session not created", "message": "the app did not start", "stacktrace": ""})
+        else: self.answer(200, {"sessionId": "s1", "capabilities": {}})
+    def do_DELETE(self): self.answer(200, None)
+    def log_message(self, *a): print("[fake tauri-driver]", self.command, self.path, flush=True)
+print("[fake tauri-driver] listening, " + how, flush=True)
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+'''
+
+
+class StandInTauriDriver(drive.Session):
+    """the drill's own Session (open, state and close as they are) on the stand-in tauri-driver"""
+
+    def __init__(self, t, log, how):
+        script = os.path.join(t, "tauri-driver")
+        if not os.path.exists(script): write(script, FAKE_TAURI_DRIVER); os.chmod(script, 0o755)
+        super().__init__({"tauri-driver": script, "WebKitWebDriver": os.path.join(t, "WebKitWebDriver")},
+                         dict(os.environ, FAKE_TAURI_DRIVER=how), open(os.path.join(t, "processes.log"), "a"),
+                         os.path.join(t, "squashfs-root", "AppRun"), log, 99)
+
+    def end(self):
+        """for the test's cleanup: whatever of its own is still running, killed, and its log closed"""
+        for _, p in self.procs.ps:
+            if p.poll() is None: p.kill(); p.wait()
+        self.logs.close()
+
+
+def ended(pid):
+    """the process is gone, or a zombie (it ended, and its new parent has not reaped it yet)"""
+    st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return not st or st.startswith("Z")
+
+
+# a member of a process group: on SIGTERM it notes it in argv[1].term and ends (runs), or ignores it (ignores-term);
+# then it writes its pid to argv[1] and sleeps
+MEMBER = r'''import os, signal, sys, time
+def term(*_):
+    open(sys.argv[1] + ".term", "w").close(); os._exit(0)
+signal.signal(signal.SIGTERM, signal.SIG_IGN if sys.argv[2] == "ignores-term" else term)
+with open(sys.argv[1] + ".tmp", "w") as f: f.write(str(os.getpid()))
+os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+time.sleep(60)
+'''
+
+
 class LostConnection(unittest.TestCase):
-    """story D14: no answer from tauri-driver is WDGone; only a drop during the start restarts, and only once"""
+    """story D14: no answer from tauri-driver is WDGone; only a drop during the start restarts, and only once.
+    Story D15: a drop inside a wait, or while the session opens, restarts too, and a stop ends every group it started"""
 
     def setUp(self):
         self.t = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.t, True)
         write(os.path.join(self.t, "processes.log"), "[tauri-driver] listening\n" + DROP + "\n")
 
-    def drill_run(self, starts, fails=None):
+    def drill_run(self, starts, fails=None, d=None, session=FakeTauriDriver):
         """the drill after its setup (drive.run, then drive.finish), on fake tauri-drivers and a fake Drive"""
         out, sessions = [], []
         log = lambda msg, report=False: out.append(msg if report else "  " + msg)
-        report, d = drill.Report(drill.FEATURES), FakeDrive(starts, fails)
+        report, d = drill.Report(drill.FEATURES), FakeDrive(starts, fails) if d is None else d
         def new_session():
-            sessions.append(FakeTauriDriver(self.t, log, len(sessions) + 1)); return sessions[-1]
+            sessions.append(session(self.t, log, len(sessions) + 1)); return sessions[-1]
         def prepare():
             report.ok("release", "a stand-in release"); return new_session, d
         why, said = drive.run(prepare, report, log)
@@ -514,6 +586,92 @@ class LostConnection(unittest.TestCase):
             f"FAIL {f}: {LOST}" if f == "attach_pdf" else f"ok {f}: fine" for f in drill.FEATURES[1:]])
         self.assertFalse([l for l in got.out if "restart" in l])
         self.assertEqual(got.rc, 1)
+
+    # -- story D15: every drop at the start restarts --------------------------------------------------------------------
+
+    def test_wait_lets_a_drop_through(self):
+        calls = []
+        def gone(): calls.append("read"); raise drive.WDGone(LOST)
+        with self.assertRaises(drive.WDGone) as got:
+            drive.wait(gone, "the first terminal to show", 2, 0.05)
+        self.assertEqual(str(got.exception), LOST)
+        self.assertEqual(calls, ["read"], "no polling after a drop")
+        answers = [drive.WDError("no such element: not yet"), "the first terminal"]
+        def later():
+            v = answers.pop(0)
+            if isinstance(v, Exception): raise v
+            return v
+        self.assertEqual(drive.wait(later, "the first terminal to show", 5, 0.05), "the first terminal", "a W3C error is retried")
+        self.assertEqual(answers, [])
+
+    def test_drop_in_a_wait_restarts(self):
+        got = self.drill_run(None, d=WaitingDrive([drive.WDGone(LOST), None]))
+        self.assertEqual([(s.opened, s.closed) for s in got.sessions], [(True, True), (True, True)], "tauri-driver started twice")
+        self.assertLess(got.out.index("  fake tauri-driver 1 stopped"), got.out.index("  fake tauri-driver 2 started"))
+        self.assertEqual(got.drive.calls[:4], ["start", "read", "start", "read"], "one read in each start: no polling after the drop")
+        self.assertEqual(sorted(got.drive.calls[4:]), sorted(drill.FEATURES[1:]), "every feature once")
+        self.assertIn(f"restarted once: tauri-driver lost the connection at the start ({LOST})", got.out)
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [f"ok {f}: fine" for f in drill.FEATURES[1:]] + ["ok"])
+        self.assertEqual(got.rc, 0)
+
+    def stand_in_run(self, *hows):
+        """drill_run on the stand-in tauri-driver, one session per how; whatever a session leaves running is killed"""
+        made = []
+        def session(t, log, n):
+            made.append(StandInTauriDriver(t, log, hows[n - 1])); self.addCleanup(made[-1].end); return made[-1]
+        return self.drill_run(None, d=FakeDrive([None]), session=session)
+
+    def test_drop_while_opening_restarts(self):
+        got = self.stand_in_run("drop", "ok")
+        self.assertEqual(len(got.sessions), 2, "tauri-driver started twice")
+        self.assertEqual(got.drive.calls[:1], ["start"], "the start ran once, in the second session")
+        self.assertEqual(sorted(got.drive.calls[1:]), sorted(drill.FEATURES[1:]), "every feature once")
+        self.assertTrue(any(l.startswith("  tauri-driver lost the connection at the start: no answer from tauri-driver: ") for l in got.out), got.out)
+        said = [l for l in got.out if l.startswith("restarted once: ")]
+        self.assertEqual(len(said), 1, got.out)
+        self.assertTrue(said[0].startswith("restarted once: tauri-driver lost the connection at the start (no answer from tauri-driver: "), said)
+        self.assertEqual(got.out[got.out.index("  report:") - 1], said[0], "the line comes just before the report")
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [f"ok {f}: fine" for f in drill.FEATURES[1:]] + ["ok"])
+        self.assertEqual(got.rc, 0)
+        self.assertTrue(all(p.poll() is not None for s in got.sessions for _, p in s.procs.ps), "each stand-in tauri-driver stopped")
+        got = self.stand_in_run("w3c", "ok")   # a W3C error answer: one session, and the report as today
+        why = "WebDriver could not start the app: session not created: the app did not start"
+        self.assertEqual(len(got.sessions), 1)
+        self.assertEqual(got.drive.calls, [])
+        self.assertEqual(self.report(got), ["ok release: a stand-in release"] + [f"FAIL {f}: not run, {why}" for f in drill.FEATURES[1:]])
+        self.assertFalse([l for l in got.out if "restart" in l])
+        self.assertEqual(got.rc, 1)
+
+    def test_stop_ends_the_group(self):
+        member = os.path.join(self.t, "member.py"); write(member, MEMBER)
+        alone, stubborn = os.path.join(self.t, "alone.pid"), os.path.join(self.t, "stubborn.pid")
+        procs, out = drive.Procs(), open(os.path.join(self.t, "groups.log"), "w"); self.addCleanup(out.close)
+        # a leader that exits at once and leaves its child running; a leader that SIGTERM ends, whose child ignores it;
+        # and a group already gone
+        groups = [procs.start("leader gone", ["sh", "-c", '"$@" &', "sh", sys.executable, member, alone, "runs"], None, out),
+                  procs.start("member ignores SIGTERM", ["sh", "-c", '"$@" & wait', "sh", sys.executable, member, stubborn, "ignores-term"], None, out),
+                  procs.start("already gone", ["true"], None, out)]
+        pids = {}
+        def end():   # the test's own cleanup: only a process still in a group this test started
+            for pid in pids.values():
+                try:
+                    if os.getpgid(pid) in [p.pid for p in groups]: os.kill(pid, signal.SIGKILL)
+                except OSError: pass
+            for p in groups:
+                if p.poll() is None: p.kill()
+                p.wait()
+        self.addCleanup(end)
+        until = time.time() + 10
+        while time.time() < until and not (os.path.exists(alone) and os.path.exists(stubborn)): time.sleep(0.05)
+        pids = {k: int(read(f)) for k, f in (("alone", alone), ("stubborn", stubborn))}
+        groups[0].wait(5); groups[2].wait(5)
+        self.assertTrue(not ended(pids["alone"]) and not ended(pids["stubborn"]), "both members run before the stop")
+        procs.stop()
+        until = time.time() + 5
+        while time.time() < until and not all(ended(pid) for pid in pids.values()): time.sleep(0.05)
+        self.assertEqual({k: ended(pid) for k, pid in pids.items()}, {"alone": True, "stubborn": True}, "no member survives the stop")
+        self.assertTrue(os.path.exists(alone + ".term"), "SIGTERM first, to a group whose leader had gone too")
+        self.assertTrue(all(p.poll() is not None for p in groups), "no leader survives the stop")
 
 
 if __name__ == "__main__":

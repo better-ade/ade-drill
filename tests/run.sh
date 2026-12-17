@@ -178,4 +178,17 @@ if raw != {(t, a) for t in ("server", "desktop") for a in ("", "main")}: bad.app
 print("\n".join("FAIL " + b for b in bad)) if bad else None
 sys.exit(1 if bad else 0)
 PY
+# failing_drill_shows_its_end (story D15): drills/run.sh on a stand-in drill that prints 60 lines and fails shows FAIL
+# and exactly the drill's last 40 lines, so the nightly's log says why
+t="$(mktemp -d)"; cp drills/run.sh "$t/"
+printf '#!/bin/bash\nfor i in $(seq 60); do echo "line $i"; done\nexit 1\n' > "$t/stand-in.sh"
+got="$(bash "$t/run.sh" stand-in)"; code=$?
+want="$(echo "FAIL  stand-in"; for i in $(seq 21 60); do echo "line $i"; done)"
+[ "$code" != 0 ] && [ "$got" = "$want" ] || { echo "FAIL failing_drill_shows_its_end: drills/run.sh does not show FAIL and a failing drill's last 40 lines"; rc=1; }
+rm -rf "$t"
+# ci_cancels_superseded_pr_runs (story D15): one ci.yml run per ref; a pull request's newer push cancels its older run,
+# and a run on main (or a dispatch) is never cancelled
+want='concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == '"'pull_request'"' }}" }'
+grep -qxF "$want" .github/workflows/ci.yml ||
+  { echo "FAIL ci_cancels_superseded_pr_runs: ci.yml has no concurrency group per ref that cancels only a pull request's older run"; rc=1; }
 [ $rc = 0 ] && echo ok; exit $rc

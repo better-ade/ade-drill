@@ -27,11 +27,13 @@ class Stop(Exception):
 
 
 def wait(fn, what, timeout=30, every=0.25):
+    """fn's first true value, tried until timeout; a W3C error answer is tried again, a drop (WDGone) goes up at once"""
     end = time.time() + timeout; last = None
     while time.time() < end:
         try:
             v = fn()
             if v: return v
+        except WDGone: raise
         except WDError as e: last = e
         time.sleep(every)
     raise Stop(f"{what} (waited {timeout}s{', last error: ' + str(last) if last else ''})")
@@ -113,15 +115,17 @@ class Procs:
         p = subprocess.Popen(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, **kw)
         self.ps.append((name, p)); return p
     def stop(self):
+        """SIGTERM to every process group it started, its leader running or not; after the wait, SIGKILL to every group,
+        so whatever ignored SIGTERM ends too. A group already gone is skipped."""
         for _, p in reversed(self.ps):
-            if p.poll() is None:
-                try: os.killpg(p.pid, signal.SIGTERM)
-                except OSError: pass
+            try: os.killpg(p.pid, signal.SIGTERM)
+            except OSError: pass
         for _, p in reversed(self.ps):
             try: p.wait(5)
-            except subprocess.TimeoutExpired:
-                try: os.killpg(p.pid, signal.SIGKILL)
-                except OSError: pass
+            except subprocess.TimeoutExpired: pass
+        for _, p in reversed(self.ps):
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except OSError: pass
 
 
 # -- W3C WebDriver, by hand (no Selenium) ----------------------------------------------------------------------------
@@ -331,24 +335,27 @@ class Drive:
         wait(lambda: os.path.exists(settings), "Agent status to write the hub's .claude/settings.local.json", 10)
         self.log("turned on Agent status from the Code trail")
         self.in_terminal('"$ADE_HOOK_BIN" open --focus --name agent -- claude')
-        strip = wait(lambda: one(self.wd, '.subterm-strip[role=tablist][aria-orientation=vertical]'), "the sub-terminal strip", 20)
+        # the strip is a row of tabs on top of the terminal (ade-terminal's story FS4; FS1 had put it at the right)
+        strip = wait(lambda: one(self.wd, '.subterm-strip[role=tablist][aria-orientation=horizontal]'), "the sub-terminal strip", 20)
         wait(lambda: self.wd.js("return arguments[0].querySelectorAll('[role=tab]').length;", strip) >= 2, "two terminals in the strip", 10)
         where = self.wd.js("const s = arguments[0].getBoundingClientRect();"
                            "const t = [...document.querySelectorAll('.xterm-screen')].filter(e => e.getClientRects().length)"
-                           "  .map(e => e.getBoundingClientRect().right);"
-                           "return {left: s.left, right: s.right, width: s.width, height: s.height, win: window.innerWidth,"
+                           "  .map(e => { const r = e.getBoundingClientRect(); return {top: r.top, left: r.left, right: r.right}; });"
+                           "return {top: s.top, bottom: s.bottom, left: s.left, right: s.right, width: s.width, height: s.height,"
                            " terms: t};", strip)
-        if not (where["height"] > where["width"] and where["terms"] and where["left"] >= max(where["terms"]) - 1
-                and where["left"] > where["win"] / 2):
-            raise Stop(f"the strip is not a vertical strip right of the terminal: {where}")
+        terms = where["terms"]
+        if not (terms and where["width"] > where["height"] and where["bottom"] <= min(t["top"] for t in terms) + 1
+                and where["left"] < max(t["right"] for t in terms) and where["right"] > min(t["left"] for t in terms)):
+            raise Stop(f"the strip is not a row of tabs on top of the terminal: {where}")
         agent = wait(lambda: self.wd.js(
             "return [...arguments[0].querySelectorAll('[role=tab]')].map(t => {"
             " const a = t.querySelector('.subterm-agent'); return {name: t.getAttribute('aria-label'),"
             " state: a ? a.getAttribute('data-agent-state') : null}; }).find(t => t.state && t.state !== 'none') || null;", strip),
             "a pane running the stand-in claude to show the agent icon", 30)
         self.shot("sub-terminal-strip")
-        return (f"a sub-terminal opened in the vertical strip on the right (x {where['left']:.0f} to {where['right']:.0f} of "
-                f"{where['win']}, right of the terminal); {agent['name']!r} shows the agent icon (data-agent-state={agent['state']})")
+        return (f"a sub-terminal opened in the strip of tabs on top of the terminal (y {where['top']:.0f} to {where['bottom']:.0f}, "
+                f"the terminal from y {min(t['top'] for t in terms):.0f}); {agent['name']!r} shows the agent icon "
+                f"(data-agent-state={agent['state']})")
 
     def hub_projects(self):
         trail = one(self.wd, 'aside[aria-label="Code trail"]')
@@ -384,6 +391,7 @@ class Session:
         if td.poll() is not None: raise Stop(f"tauri-driver exited ({td.returncode}); see processes.log")
         self.wd = WD(port)
         try: self.wd.start(self.app)
+        except WDGone: raise   # a drop while the session opens: run() restarts once
         except WDError as e: raise Stop(f"WebDriver could not start the app: {e}")
         self.log(f"WebDriver session {self.wd.sid}: the app is up under Xvfb :{self.disp}")
         return self.wd
@@ -463,17 +471,18 @@ def main():
 
 def run(prepare, report, log):
     """The drill after its setup, into report: prepare() gives what opens a new Session and the Drive; the session's
-    start, then each feature once. When tauri-driver gives no answer (WDGone) during the start, and only then, the drill
-    restarts once: the log says what it saw, the session closes (tauri-driver and what it started stop), and a new one,
-    on new ports and the same home, runs the start again. A second drop there ends it. Returns why the features it did
-    not reach were not run, and the lines the output gets before the report."""
+    start, then each feature once. When tauri-driver gives no answer (WDGone) while the session opens or during the
+    start (a wait in it included), and only then, the drill restarts once: the log says what it saw, the session closes
+    (tauri-driver and what it started stop), and a new one, on new ports and the same home, runs the start again. A
+    second drop there ends it. Returns why the features it did not reach were not run, and the lines the output gets
+    before the report."""
     why, said, s = "the drill stopped before it", [], None
     try:
         new_session, d = prepare()
         for attempt in (1, 2):
-            s = new_session(); d.wd = wd = s.open()
+            s = new_session()
             try:
-                d.start(); break
+                d.wd = wd = s.open(); d.start(); break
             except WDGone as e:
                 log(f"tauri-driver lost the connection at the start: {e}")
                 for line in s.state(): log(line)
