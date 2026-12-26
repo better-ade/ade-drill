@@ -380,6 +380,25 @@ class Answer(unittest.TestCase):
         d.guide()
         self.assertEqual(self.read_got(), want)
 
+    def test_guide_says_no_to_usage_sharing(self):
+        # ade 0.2.25 (A57) asks once after "All set", after the wizard's last screen: the drill answers n, never yes
+        run = golden_run()
+        asks, want = self.guide_asks(run, ())
+        asks += [["wizard", "next"], ["key", "Share usage with the ADE team? [y/N]"]]
+        run, d = self.drill(asks); self.stand_in_acts(run, d)
+        d.guide()
+        self.assertEqual(self.read_got(), want + ["\n", "n", ""])
+
+    def test_guide_fails_when_usage_sharing_is_on(self):
+        for saved, fails in (("consent=no\n", False), ("consent=yes\ninstall=x\n", True)):
+            run = golden_run()
+            asks, _ = self.guide_asks(run, ())
+            run, d = self.drill(asks); self.stand_in_acts(run, d)
+            os.makedirs(os.path.join(d.home, ".config", "ade"))
+            with open(os.path.join(d.home, ".config", "ade", "metrics"), "w") as f: f.write(saved)
+            if fails: self.assertRaisesRegex(run.Failed, "usage sharing", d.guide)
+            else: d.guide()
+
     def test_install_goes_on_into_guide(self):
         # story D11: at a terminal, install.sh goes on into `ade setup --install`: the wizard's first screen, on the
         # install's own terminal. The guide drives that terminal (the person never types ade setup) and starts no

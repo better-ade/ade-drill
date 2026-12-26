@@ -10,3 +10,10 @@ next: type ade to open your workspace (your main agent, and a tab per agent)
   ✓ changed    Claude Code, Sign in to Claude, Sign in to GitHub, Your hub (~/hubs/drill-hub, your default hub), Telegram (optional)
   · skipped    Your tools (optional)
   → needs you  nothing
+
+Usage sharing (optional): with a yes, ade sends once a day a random install ID,
+its version, your OS, your hub count and each hub's token counts per model,
+under a random hub ID. Never names, paths, prompts, code or keys.
+ade metrics show prints the report; ade metrics on or off changes this later.
+Share usage with the ADE team? [y/N] no
+usage sharing: off (ade metrics on turns it on)

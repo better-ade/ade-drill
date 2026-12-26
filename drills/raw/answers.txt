@@ -7,6 +7,7 @@
 # ade's set-up wizard (ade-cli A60, story D11): each screen ends with this line and waits for Enter, at install (install.sh
 # goes on into it) and in the guide; Enter each time it comes
 ^Enter: \S.*   Ctrl-C: stop \(ade setup comes back here\)$	@enter
+^Share usage with the ADE team\?	n
 ^Install (\S+ )*(bat|poppler-utils|chafa)( \S+)* now\?	n
 ^Install Chromium for the agents' browser	n
 Claude Code is not installed\. Install it now\?	y

@@ -323,10 +323,18 @@ class Drill:
             for do in does:
                 if do in ("@second-terminal", "@message-the-bot", "@lock"): self.act(do)
                 else: t.answer({"@token": TOKEN, "@hub": HUB, "@enter": ""}.get(do, do))
-        while t.until((screens.WIZARD,), 120): t.expect(screens.WIZARD, 1); t.send("")   # the wizard's last screens
+        while True:   # the wizard's last screens, and what ade asks after them (usage sharing, ade 0.2.25)
+            got = t.until(tuple(maybe) + (screens.WIZARD,), 120)
+            if not got: break
+            t.expect(got, 1)
+            if got == screens.WIZARD: t.send(""); continue
+            for do in maybe.pop(got): t.answer(do)
         rc = t.wait(120)
         need(rc == 0, "%s ended with exit %d: %s" % ("the install" if self.wizard else "ade setup", rc, t.tail()))
         self.second.wait(30)   # ade closed the second terminal's session for the bot's test
+        try: saved = open(os.path.join(self.home, ".config", "ade", "metrics")).read()
+        except OSError: saved = ""   # an ade from before usage sharing
+        need("consent=yes" not in saved, "the drill's home has usage sharing on: the drill never opts anyone in")
         self.hub = os.path.join(self.home, "hubs", HUB)
         need(os.path.isfile(os.path.join(self.hub, "hub.conf")), "there is no hub at ~/hubs/" + HUB)
 
