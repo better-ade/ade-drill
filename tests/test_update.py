@@ -253,6 +253,8 @@ class NoWizard(unittest.TestCase):
         self.assertEqual((env["LANG"], env["TMPDIR"], env["USER"]), ("en_US.UTF-8", "/tmp/x", "me"))
         # no background update check or auto-update between the steps: the drill decides when ade updates
         self.assertEqual((env["ADE_NO_UPDATE_CHECK"], env["ADE_NO_AUTO_UPDATE"]), ("1", "1"))
+        # ade 0.2.25 (A57): a plain `ade update` asks to share usage and waits; off the supported way, nothing asked
+        self.assertEqual(env["DO_NOT_TRACK"], "1")
         self.assertEqual(drill.person_env(base, "/h", "/p", {"ADE_PREFIX": "/w/A"})["ADE_PREFIX"], "/w/A")
 
     def test_the_agent_variables_are_the_ones_ade_reads(self):

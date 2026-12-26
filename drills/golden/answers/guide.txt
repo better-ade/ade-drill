@@ -1,5 +1,6 @@
 # The person at the terminal of `ade setup`, on a machine with nothing set up. Each line: the text to wait for, a tab,
 # then what to type (see guide() in run.py for the @ words). Order matters: each line is waited for after the one before.
+?Share usage with the ADE team?	n
 ?This runs: sudo apt-get	n
 ?This runs: brew install	n
 ?Install node now?	y
