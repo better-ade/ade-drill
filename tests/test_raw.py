@@ -132,6 +132,10 @@ class Prompts(unittest.TestCase):
         self.assertEqual(flow.answer_for(CHROMIUM, "", rules), ["n"])
         self.assertEqual(flow.answer_for(CLAUDE, "", rules), ["y"])
 
+    def test_raw_says_no_to_usage_sharing(self):
+        rules = flow.parse_rules(open(os.path.join(R, "answers.txt")).read())
+        self.assertEqual(flow.answer_for("Share usage with the ADE team? [y/N]", "", rules), ["n"])
+
     def test_raw_converse_uses_answer(self):
         # the 2026-12-08 run's three yes/no questions, each on one key (tests/fakes/ask.py, as ade 0.2.22 at a colour
         # terminal, "no" or "yes" and the next question in one write): the Claude Code question gets its own y

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ade 0.2.25 asks once, at a terminal, to share usage: the golden and raw drills answer `n`, the golden drill fails if
+  its home ends with sharing on, and the update drill runs ade with `DO_NOT_TRACK=1`.
 - ade-terminal in the nightly (story D10): its typecheck and unit tests at main (Node 20), and the `terminal` drill,
   which drives the released Linux app through WebDriver with a stand-in hub, claude and file manager. CI runs the drill
   on every pull request and uploads its screenshots and log as `terminal`.

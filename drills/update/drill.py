@@ -196,10 +196,11 @@ def wizard_seen(text):
 def person_env(base, home, path, extra=None):
     """the environment of a person at a colour terminal: HOME and PATH given, TERM xterm-256color, the locale, user and
     temp folder from base, and nothing else from it: no agent variable (agent_context), no CI, no NO_COLOR, ADE_STYLE
-    or ADE_WIZARD, no token. No background update check or auto-update: the drill decides when ade updates."""
+    or ADE_WIZARD, no token. No background update check or auto-update: the drill decides when ade updates. DO_NOT_TRACK: ade
+    (0.2.25, A57) neither asks to share usage after `ade update` nor sends any."""
     env = {k: base[k] for k in KEEP if k in base}
     env.update(HOME=home, PATH=path, TERM="xterm-256color", ADE_NO_UPDATE_CHECK="1", ADE_NO_AUTO_UPDATE="1",
-               ADE_NO_CLAUDE_UPDATE="1")
+               ADE_NO_CLAUDE_UPDATE="1", DO_NOT_TRACK="1")
     env.update(extra or {})
     return env
 
